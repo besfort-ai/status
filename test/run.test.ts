@@ -22,7 +22,7 @@ let phone: boolean;
 let key: CryptoKey;
 let certs: object;
 /** What Cloudflare says about the free amounts, or an error. */
-let used: { storage?: number; writes?: number; reads?: number; requests?: number } | undefined;
+let used: { storage?: number; writes?: number; reads?: number; requests?: number; gap?: boolean } | undefined;
 
 before(async () => {
   const pair = await generateKeyPair('RS256');
@@ -54,10 +54,10 @@ beforeEach(() => {
     if (String(url) === 'https://team.cloudflareaccess.com/cdn-cgi/access/certs') return Response.json(certs);
     if (String(url) === 'https://api.cloudflare.com/client/v4/graphql') {
       if (!used) return Response.json({ data: null, errors: [{ message: 'no access' }] });
-      const { storage = 0, writes = 0, reads = 0, requests: calls = 0 } = used;
+      const { storage = 0, writes = 0, reads = 0, requests: calls = 0, gap } = used;
       return Response.json({ data: { viewer: { accounts: [{
         storage: [{ max: { payloadSize: storage, metadataSize: 0 } }],
-        operations: Object.entries({ PutObject: writes, GetObject: reads, DeleteObject: 9e9 }).map(([actionType, count]) => ({ sum: { requests: count }, dimensions: { actionType } })),
+        operations: gap ? [] : Object.entries({ PutObject: writes, GetObject: reads, DeleteObject: 9e9 }).map(([actionType, count]) => ({ sum: { requests: count }, dimensions: { actionType } })),
         workers: calls ? [{ sum: { requests: calls } }] : [],
         database: [],
       }] } } });
@@ -399,6 +399,14 @@ test('free amounts that can not be read raise one alarm', async () => {
   used = {};
   await round(20);
   assert.match(sent[1]!, /can be read again/);
+});
+
+test('missing R2 numbers count as not read, not as zero', async () => {
+  env.USAGE_TOKEN = 'token';
+  used = { gap: true };
+  await round(0);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!, /can’t be read/);
 });
 
 test('the checks page and the summary show the free amounts', async () => {

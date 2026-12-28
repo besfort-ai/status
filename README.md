@@ -57,4 +57,4 @@ Set two secrets with `npx wrangler secret put`: `USAGE_ACCOUNT` is your account 
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). The Sora font is under the SIL Open Font License, see [public/fonts/OFL.txt](public/fonts/OFL.txt). The Besfort name and logo are not included, see [TRADEMARKS.md](TRADEMARKS.md).
+MIT, see [LICENSE](LICENSE). The Inter font is under the SIL Open Font License, see [public/fonts/OFL.txt](public/fonts/OFL.txt). The Besfort name and logo are not included, see [TRADEMARKS.md](TRADEMARKS.md).
