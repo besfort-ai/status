@@ -21,6 +21,14 @@ export function message(outages: Outage[], services: Service[]): string {
   return [...new Set(lines), `${address}${outages.some(isUsage) ? '/checks' : ''}`].join('\n');
 }
 
+/** The message for when the database fails. */
+export const databaseDown = (down: string[]) =>
+  [
+    '🔴 Database: not working. Messages about outages can be missing until it works again. This one repeats about every hour until then.',
+    down.length ? `Down in this check: ${down.join(', ')}.` : 'No outage found in this check.',
+    address,
+  ].join('\n');
+
 /** Says whether Telegram accepted the message. */
 export async function send(env: AlarmEnv, text: string): Promise<boolean> {
   if (!env.TELEGRAM_TOKEN || !env.TELEGRAM_CHAT) {

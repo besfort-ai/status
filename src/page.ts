@@ -13,6 +13,19 @@ function outageRow({ service, started, ended }: Outage): string {
   return `<li><strong>${escape(found.name)}</strong> <span>${when}</span></li>`;
 }
 
+const footer = Object.entries(links).map(([text, url]) => `<a href="${escape(url)}">${escape(text)}</a>`).join('');
+
+/** The page for when the results can't be read. */
+export const unavailable = () => layout({
+  title: `Status unavailable · ${escape(name)} status`,
+  head: '  <meta name="robots" content="noindex">',
+  tone: 'wait',
+  heading: 'Status unavailable',
+  intro: 'The status can’t be shown right now. Please try again in a few minutes.',
+  main: '',
+  footer,
+});
+
 export function page(history: History, now: number): string {
   const nameOf = (id: string) => services.find((service) => service.id === id)?.name;
   const current = maintenance.filter(({ to, services: ids }) => Date.parse(to) > now * 1000 && ids.some(nameOf));
@@ -39,7 +52,7 @@ export function page(history: History, now: number): string {
     : ['good', 'All systems operational'];
   const checked = Math.max(0, ...history.services.filter(({ id }) => nameOf(id)).map(({ checked }) => checked));
 
-  const planned = current.length ? `<section><h2>Planned maintenance</h2><ul class="notes">${current.map(({ from, to, services: ids, text }) =>
+  const planned = current.length ? `<section><h2>Planned maintenance</h2><ul class="notes" role="list">${current.map(({ from, to, services: ids, text }) =>
     `<li><strong>${escape(ids.map(nameOf).filter(Boolean).join(', '))}</strong> <span>${time(Date.parse(from) / 1000)} to ${time(Date.parse(to) / 1000)}</span><p>${escape(text)}</p></li>`).join('')}</ul></section>` : '';
   const outages = history.outages.map(outageRow).join('');
 
@@ -61,8 +74,8 @@ export function page(history: History, now: number): string {
     heading,
     intro: checked ? `Last check: ${time(checked)}` : 'The first check has not run yet.',
     main: `${planned}
-    <ul class="services">${rows.map(({ html }) => html).join('')}</ul>
-    <section><h2>Outages in the last 90 days</h2>${outages ? `<ul class="notes">${outages}</ul>` : '<p class="quiet">None.</p>'}</section>`,
-    footer: Object.entries(links).map(([text, url]) => `<a href="${escape(url)}">${escape(text)}</a>`).join(''),
+    <ul class="services" role="list">${rows.map(({ html }) => html).join('')}</ul>
+    <section><h2>Outages in the last 90 days</h2>${outages ? `<ul class="notes" role="list">${outages}</ul>` : '<p class="quiet">None.</p>'}</section>`,
+    footer,
   });
 }

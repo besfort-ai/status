@@ -42,6 +42,7 @@ beforeEach(() => {
   answers = { [website.url]: good(website.word), [shop.url]: good(shop.word) };
   requests = [];
   sent = [];
+  Object.assign(globalThis, { caches: { default: { match: async () => undefined, put: async () => undefined } } });
   phone = true;
   used = {};
   maintenance.length = 0;
@@ -426,4 +427,77 @@ test('a browser never keeps the public page for longer than a minute', async () 
   assert.equal(response.headers.get('cache-control'), 'public, max-age=60');
   assert.match(response.headers.get('content-security-policy')!, /default-src 'none'/);
   assert.equal(await response.text(), 'page');
+});
+
+/** A database that gives an error for the first `count` requests that match. */
+function failing(count = Infinity, only = /./) {
+  const works = database();
+  const fail = (sql: string) => only.test(sql) && count-- > 0;
+  const lost = { bind: () => lost, run: async () => { throw new Error('D1_ERROR'); }, all: async () => { throw new Error('D1_ERROR'); } };
+  env.DB = {
+    prepare: (sql: string) => (fail(sql) ? lost : works.prepare(sql)),
+    batch: async (statements: unknown[]) => {
+      if (statements.includes(lost)) throw new Error('D1_ERROR');
+      return works.batch(statements as D1PreparedStatement[]);
+    },
+  } as unknown as D1Database;
+}
+
+test('a database that is down raises an alarm once an hour, with what is down', async () => {
+  services.push(shop);
+  answers[shop.url] = () => new Response('', { status: 503 });
+  failing();
+  let until = 0;
+  let minute = 10;
+  Object.assign(globalThis, { caches: { default: {
+    match: async () => (minute < until ? new Response() : undefined),
+    put: async () => { until = minute + 60; },
+  } } });
+  for (; minute <= 70; minute += 2) await round(minute);
+  assert.equal(sent.length, 2);
+  assert.match(sent[0]!, /Database: not working\..*\nDown in this check: Shop\.\n/);
+});
+
+test('an outage while the database is down is told at once', async () => {
+  services.push(shop);
+  failing();
+  const told = new Set<string>();
+  Object.assign(globalThis, { caches: { default: {
+    match: async ({ url }: Request) => (told.has(url) ? new Response() : undefined),
+    put: async ({ url }: Request) => { told.add(url); },
+  } } });
+  await round(0);
+  answers[shop.url] = () => new Response('', { status: 503 });
+  await round(2);
+  await round(4);
+  assert.equal(sent.length, 2);
+  assert.match(sent[1]!, /Down in this check: Shop\./);
+});
+
+test('a database that can only be read raises the alarm too', async () => {
+  failing(Infinity, /INSERT|UPDATE|DELETE/);
+  await round(0);
+  assert.match(sent[0]!, /Database: not working\..*\nNo outage found in this check\.\n/);
+});
+
+test('a database that can only be written raises the alarm too', async () => {
+  failing(Infinity, /^SELECT/);
+  await round(0);
+  assert.match(sent[0]!, /Database: not working\./);
+});
+
+test('one lost write to the database is not an alarm', async () => {
+  failing(1);
+  await round(0);
+  assert.deepEqual(sent, []);
+});
+
+test('without the database a visitor reads that the status can’t be shown', async () => {
+  failing();
+  Object.assign(globalThis, { caches: { default: { match: async () => undefined } } });
+  const response = await visit('/');
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.match(response.headers.get('content-security-policy')!, /default-src 'none'/);
+  assert.match(await response.text(), /can’t be shown right now/);
 });

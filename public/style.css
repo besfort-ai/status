@@ -32,7 +32,7 @@ body {
   padding: 12px;
   background: #fff;
   color: var(--ink);
-  font: 17px/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 1.0625rem/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 /* The panel takes the colour of the overall state. */
@@ -40,16 +40,16 @@ body {
 .intro.wait { background: var(--amber); }
 .intro.bad { background: var(--red); color: #fff; }
 .logo { display: block; width: 48px; margin-bottom: 40px; overflow: visible; }
-h1 { font: 600 clamp(36px, 9vw, 76px) / 1.02 var(--display); letter-spacing: -.04em; text-wrap: balance; }
-.intro p { margin-top: 14px; font-size: 18px; }
+h1 { font: 600 clamp(2.25rem, 9vw, 4.75rem) / 1.02 var(--display); letter-spacing: -.04em; text-wrap: balance; }
+.intro p { margin-top: 14px; font-size: 1.125rem; }
 
 main { padding: 8px 12px 0; }
-h2 { font: 600 21px/1.2 var(--display); letter-spacing: -.03em; }
+h2 { font: 600 1.3125rem/1.2 var(--display); letter-spacing: -.03em; }
 .service { padding: 28px 0; border-bottom: 1px solid var(--line); }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 
 /* A small dot when all is well. Only what needs a look gets a filled label. */
-.state { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; white-space: nowrap; }
+.state { display: inline-flex; align-items: center; gap: 8px; font-size: 0.9375rem; font-weight: 600; white-space: nowrap; }
 .state.up::before, .state.unknown::before { content: ""; width: 9px; height: 9px; border-radius: 99px; }
 .state.up::before { background: var(--lime-line); }
 .state.unknown { color: var(--mute); }
@@ -70,8 +70,8 @@ h2 { font: 600 21px/1.2 var(--display); letter-spacing: -.03em; }
 .facts a { color: inherit; text-decoration-color: var(--line); text-decoration-thickness: 1px; text-underline-offset: 4px; }
 .facts a:hover { color: var(--ink); text-decoration-color: var(--lime-line); }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-th, td { padding: 4px 8px 4px 0; text-align: left; font-size: 15px; font-weight: 600; }
-th { color: var(--mute); font-size: 14px; font-weight: 400; }
+th, td { padding: 4px 8px 4px 0; text-align: left; font-size: 0.9375rem; font-weight: 600; }
+th { color: var(--mute); font-size: 0.875rem; font-weight: 400; }
 button { padding: 10px 20px; border: 0; border-radius: 10px; background: var(--ink); color: #fff; font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }
 button:hover { background: #2c2c28; }
 
@@ -87,7 +87,7 @@ section + .services { border-top: 1px solid var(--line); }
 .amounts .state { color: var(--ink); }
 .amounts .state.down { color: #fff; }
 
-footer { display: flex; gap: 24px; padding: 4px 12px 16px; font-size: 15px; }
+footer { display: flex; gap: 24px; padding: 4px 12px 16px; font-size: 0.9375rem; }
 footer a { padding-block: 8px; color: var(--mute); text-decoration-color: var(--line); text-decoration-thickness: 1px; text-underline-offset: 4px; }
 footer a:hover { color: var(--ink); text-decoration-color: var(--lime-line); }
 :focus-visible { outline: 3px solid var(--lime-line); outline-offset: 2px; border-radius: 6px; }
@@ -100,9 +100,9 @@ footer a:hover { color: var(--ink); text-decoration-color: var(--lime-line); }
   footer { padding-inline: 24px; }
   table { width: auto; }
   th, td { min-width: 100px; padding-right: 24px; }
-  td { font-size: 17px; }
+  td { font-size: 1.0625rem; }
 }
 @media (max-width: 379px) {
   main { padding-inline: 4px; }
-  th, td { padding-right: 4px; font-size: 13px; }
+  th, td { padding-right: 4px; font-size: 0.8125rem; }
 }
