@@ -18,9 +18,14 @@ export interface Maintenance {
   text: string;
 }
 
+export const name = 'Besfort';
 export const address = 'https://status.besfort.ai';
+/** For search engines and shared links. */
+export const description = 'Shows whether the Besfort website works, and its outages in the last 90 days.';
+/** At the bottom of the public page. */
+export const links = { 'besfort.ai': 'https://besfort.ai', Privacy: 'https://besfort.ai/privacy' };
 
-/** The services on the page. Others can be checked without being shown, see README.md. */
+/** The services on the page. Others can be checked without being shown, see docs/setup.md. */
 export const services: Service[] = [
   { id: 'website', name: 'Website', url: 'https://besfort.ai/', word: 'Besfort' },
 ];

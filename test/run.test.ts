@@ -376,12 +376,11 @@ test('a free amount that is half used raises one alarm, and another one at 80%',
   await round(10);
   await round(20);
   assert.equal(sent.length, 1);
-  assert.match(sent[0]!, /^🟠 R2 storage: 52% of the free amount used, 5\.2 GB of 10 GB\. More than that costs money\.\nhttps:.*\/checks$/);
+  assert.match(sent[0]!, /^🟠 R2 storage: 52% of the free amount used, 5\.2 GB of 10 GB\.\nhttps:.*\/checks$/);
 
-  env.USAGE_NOTE = 'Uploads pause now.';
   used = { storage: 8.1e9 };
   await round(30);
-  assert.match(sent[1]!, /R2 storage: 81%.*costs money\. Uploads pause now\.\n/);
+  assert.match(sent[1]!, /R2 storage: 81% of the free amount used, 8\.1 GB of 10 GB\.\n/);
   used = { storage: 1e9 };
   await round(40);
   assert.match(sent[2]!, /back under 50% of the free amount\.\n.*back under 80%/);
@@ -417,7 +416,7 @@ test('the checks page and the summary show the free amounts', async () => {
   await run(env, MONDAY, 0);
   assert.match(sent[0]!, /R2 storage is highest, 1% \(0\.17 GB of 10 GB\)/);
   used = undefined;
-  assert.match(await (await visit('/checks', { jwt: await token() })).text(), /Look at USAGE_TOKEN/);
+  assert.match(await (await visit('/checks', { jwt: await token() })).text(), /Check USAGE_TOKEN/);
 });
 
 test('a browser never keeps the public page for longer than a minute', async () => {

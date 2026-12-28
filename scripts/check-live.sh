@@ -3,11 +3,11 @@
 # minutes, because a new version takes a moment to reach every location.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-address="${1:-https://status.besfort.ai}"
+address="${1:-$(sed -n "s/^export const address = '\(.*\)';/\1/p" src/config.ts)}"
 
 for _ in $(seq 12); do
   html="$(curl -fsS "$address/" || true)"
-  if [[ "$html" == *"Besfort status</title>"* ]] &&
+  if [[ "$html" == *" status</title>"* ]] &&
     curl -fsS "$address/style.css" | cmp -s - public/style.css; then
     echo "$address serves the status page."
     exit 0

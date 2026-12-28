@@ -65,7 +65,7 @@ async function tell(env: Env, kind: Kind, text: string, now: number): Promise<bo
 async function watchUsage(env: Env, now: number): Promise<void> {
   if (!env.USAGE_TOKEN) return;
   const items = (await usage(env, now)) ?? (await usage(env, now));
-  await env.DB.batch(alarms(items, env.USAGE_NOTE).map(([id, text]) => mark(env.DB, id, text, now)));
+  await env.DB.batch(alarms(items).map(([id, text]) => mark(env.DB, id, text, now)));
 }
 
 /** One round: check everything, write it down, then tell about what changed. */

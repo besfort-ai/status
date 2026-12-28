@@ -1,0 +1,1 @@
+export const logo = '<svg class="logo" viewBox="10.25 14.25 43.5 35.5" fill="none" stroke="currentColor" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 18H40V33"/><path d="M50 46H24V31"/></svg>';
