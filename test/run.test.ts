@@ -4,7 +4,7 @@ import { exportJWK, generateKeyPair, SignJWT, type CryptoKey } from 'jose';
 import { maintenance, services } from '../src/config.ts';
 import worker, { planned, run, type Env } from '../src/index.ts';
 import { page } from '../src/page.ts';
-import { messages, read } from '../src/store.ts';
+import { messages, note, read } from '../src/store.ts';
 import { percent } from '../src/words.ts';
 import { database } from './d1.ts';
 
@@ -257,6 +257,16 @@ test('the checks page shows hidden checks, reasons and alarms, and is never stor
   for (const shown of ['Shop outage', 'Answered with error 503', 'Only on this page', 'On the public page', 'Alarm accepted', 'shop.example.com']) {
     assert.ok(html.includes(shown), shown);
   }
+});
+
+test('the checks page shows three messages, and all of them after Show more', async () => {
+  const html = async (path = '/checks') => (await visit(path, { jwt: await token() })).text();
+  for (let sent = 1; sent <= 3; sent++) await note(env.DB, { sent, kind: 'alarm', text: `Message ${sent}`, accepted: 1 });
+  assert.equal((await html()).includes('Show more'), false);
+  await note(env.DB, { sent: 4, kind: 'alarm', text: 'Message 4', accepted: 1 });
+  assert.match(await html(), /Message 4.*Message 3.*Message 2.*href="\/checks\?messages=all#messages">Show more/s);
+  assert.equal((await html()).includes('Message 1'), false);
+  assert.match(await html('/checks?messages=all'), /Message 4.*Message 1.*Show less/s);
 });
 
 test('the checks page says when the checker has stopped', async () => {
