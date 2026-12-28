@@ -1,9 +1,9 @@
 import { signedIn, type AccessEnv } from './access.ts';
-import { message, send, type AlarmEnv } from './alarm.ts';
+import { databaseDown, message, send, type AlarmEnv } from './alarm.ts';
 import { check } from './check.ts';
 import { checksPage } from './checks.ts';
 import { address, maintenance, services, type Service } from './config.ts';
-import { page } from './page.ts';
+import { page, unavailable } from './page.ts';
 import { acceptedSince, cleanUp, mark, markTold, messages, note, read, save, untold, type Kind } from './store.ts';
 import { alarms, usage, type UsageEnv } from './usage.ts';
 import { monday, summary } from './week.ts';
@@ -24,6 +24,8 @@ const policy = (forms: string) =>
   `default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action ${forms}; frame-ancestors 'none'`;
 const PUBLIC = { ...HEADERS, 'cache-control': 'public, max-age=60', 'content-security-policy': policy("'none'") };
 const PRIVATE = { ...HEADERS, 'cache-control': 'private, no-store', 'content-security-policy': policy("'self'") };
+
+const FAILED = { ...PUBLIC, 'cache-control': 'no-store', 'retry-after': '120' };
 
 const seconds = () => Math.floor(Date.now() / 1000);
 
@@ -68,20 +70,48 @@ async function watchUsage(env: Env, now: number): Promise<void> {
   await env.DB.batch(alarms(items).map(([id, text]) => mark(env.DB, id, text, now)));
 }
 
+/** D1 tries only reads again by itself. */
+async function twice<T>(write: () => Promise<T>, pause = 10_000): Promise<T> {
+  try {
+    return await write();
+  } catch {
+    await new Promise((resolve) => setTimeout(resolve, pause));
+    return write();
+  }
+}
+
+/**
+ * Tells at once when something else goes down, and otherwise once an hour from each Cloudflare location.
+ * The database can't remember what was told, so the cache of the location does.
+ */
+async function tellWithoutDatabase(env: Env, down: string[]): Promise<void> {
+  const told = new Request(`${address}/database-down?${encodeURIComponent(down.sort().join())}`);
+  if (await caches.default.match(told).catch(() => undefined)) return;
+  if (await send(env, databaseDown(down))) {
+    await caches.default.put(told, new Response('told', { headers: { 'cache-control': 'max-age=3600' } })).catch(() => undefined);
+  }
+}
+
 /** One round: check everything, write it down, then tell about what changed. */
 export async function run(env: Env, now: number, pause?: number): Promise<void> {
   const { all, broken } = watched(env);
   const due = all.filter(({ id }) => !planned(id, now));
+  const down: string[] = [];
   const saved = await Promise.allSettled([
-    ...due.map(async (service) => save(env.DB, service.id, await check(service, pause), now)),
+    ...due.map(async (service) => {
+      const result = await check(service, pause);
+      if (!result.up) down.push(service.name);
+      await twice(() => save(env.DB, service.id, result, now), pause);
+    }),
     // A list that can't be read is reported like an outage, with one message now and one when it is right again.
-    mark(env.DB, 'MORE_SERVICES', broken ? 'The list is not valid, so its services are not checked' : '', now).run(),
-    ...(now % 600 < 120 ? [watchUsage(env, now)] : []),
+    twice(() => mark(env.DB, 'MORE_SERVICES', broken ? 'The list is not valid, so its services are not checked' : '', now).run(), pause),
+    ...(now % 600 < 120 ? [twice(() => watchUsage(env, now), pause)] : []),
   ]);
   for (const result of saved) if (result.status === 'rejected') console.error('Not written down', result.reason);
 
   // What Telegram doesn't accept stays open and goes out with the next round.
-  const news = await untold(env.DB);
+  const news = saved.some(({ status }) => status === 'rejected') ? undefined : await untold(env.DB).catch(() => undefined);
+  if (!news) return tellWithoutDatabase(env, down);
   if (news.length && (await tell(env, 'alarm', message(news, all), now))) await markTold(env.DB, news);
 
   const start = monday(now);
@@ -114,26 +144,35 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
   }), { headers: PRIVATE });
 }
 
+async function answer(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const url = new URL(request.url);
+  if (url.pathname === '/checks' || url.pathname === '/checks/test') return checks(request, env, url);
+  if (url.pathname !== '/') return new Response('Not found', { status: 404 });
+  if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 });
+
+  // Each Cloudflare location keeps the page for a minute, so many visitors need few reads from the database.
+  const key = new Request(address);
+  let response = await caches.default.match(key);
+  if (!response) {
+    const now = seconds();
+    response = new Response(page(await read(env.DB, now), now), { headers: PUBLIC });
+    ctx.waitUntil(caches.default.put(key, response.clone()));
+  }
+  // The cache can hand back a longer cache-control, and then a browser would keep the page for hours.
+  return new Response(response.body, { headers: PUBLIC });
+}
+
 export default {
   async scheduled(event, env) {
     await run(env, Math.floor(event.scheduledTime / 1000));
   },
 
   async fetch(request, env, ctx) {
-    const url = new URL(request.url);
-    if (url.pathname === '/checks' || url.pathname === '/checks/test') return checks(request, env, url);
-    if (url.pathname !== '/') return new Response('Not found', { status: 404 });
-    if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 });
-
-    // Each Cloudflare location keeps the page for a minute, so many visitors need few reads from the database.
-    const key = new Request(address);
-    let response = await caches.default.match(key);
-    if (!response) {
-      const now = seconds();
-      response = new Response(page(await read(env.DB, now), now), { headers: PUBLIC });
-      ctx.waitUntil(caches.default.put(key, response.clone()));
+    try {
+      return await answer(request, env, ctx);
+    } catch (error) {
+      console.error('Page not shown', error);
+      return new Response(unavailable(), { status: 503, headers: FAILED });
     }
-    // The cache can hand back a longer cache-control, and then a browser would keep the page for hours.
-    return new Response(response.body, { headers: PUBLIC });
   },
 } satisfies ExportedHandler<Env>;

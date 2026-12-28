@@ -78,7 +78,7 @@ export function checksPage({ history, messages, usage, services, shown, working,
   const amounts = usage && `<section>
       <h2>Free amounts at Cloudflare</h2>
       ${!usage.items ? '<p class="quiet">Can’t be read. Check USAGE_TOKEN and USAGE_ACCOUNT.</p>' : `<p class="quiet">You get a message at 50% and at 80%.</p>
-      <ul class="amounts">${usage.items.map((item) => `<li class="head"><span>${item.name}<br><strong>${amount(item)}</strong></span><span class="state ${share(item) >= 80 ? 'down' : share(item) >= 50 ? 'work' : 'up'}">${escape(percentUsed(item))}</span></li>`).join('')}</ul>`}
+      <ul class="amounts" role="list">${usage.items.map((item) => `<li class="head"><span>${item.name}<br><strong>${amount(item)}</strong></span><span class="state ${share(item) >= 80 ? 'down' : share(item) >= 50 ? 'work' : 'up'}">${escape(percentUsed(item))}</span></li>`).join('')}</ul>`}
     </section>`;
 
   return layout({
@@ -89,14 +89,14 @@ export function checksPage({ history, messages, usage, services, shown, working,
     heading,
     intro: `${checked ? `Last check: ${time(checked)}, ${ago(checked)}` : 'The first check runs within a few minutes.'}<br>Page from ${time(now)}, ${escape(zone)} time`,
     main: `${broken ? '<section><h2>The list of further checks is not valid</h2><p class="quiet">MORE_SERVICES has to be a JSON list, and each entry needs its own <code>id</code>, a <code>name</code> and a <code>url</code>. Until then only the services on the public page are checked.</p></section>' : ''}
-    <ul class="services">${rows.map(({ html }) => html).join('')}</ul>
+    <ul class="services" role="list">${rows.map(({ html }) => html).join('')}</ul>
     <section>
       <div class="head"><h2>Messages to your phone</h2><form method="post" action="/checks/test"><button>Send a test</button></form></div>
       <p class="quiet">Accepted means that Telegram took the message. A summary comes every Monday. If none came, send a test.</p>
-      ${messages.length ? `<ul class="notes">${messages.map(message).join('')}</ul>` : ''}
+      ${messages.length ? `<ul class="notes" role="list">${messages.map(message).join('')}</ul>` : ''}
     </section>
     ${amounts ?? ''}
-    <section><h2>Outages in the last 90 days</h2>${outages.length ? `<ul class="notes">${outages.map(outage).join('')}</ul>` : '<p class="quiet">None.</p>'}</section>`,
+    <section><h2>Outages in the last 90 days</h2>${outages.length ? `<ul class="notes" role="list">${outages.map(outage).join('')}</ul>` : '<p class="quiet">None.</p>'}</section>`,
     footer: '<a href="/">Public page</a>',
   });
 }
