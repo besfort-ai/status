@@ -1,0 +1,19 @@
+{
+  "name": "status",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "dev": "wrangler d1 execute status --local --file schema.sql && wrangler dev --test-scheduled",
+    "test": "tsc && node --no-warnings=ExperimentalWarning --test 'test/*.test.ts'"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261223.1",
+    "@types/node": "24.19.5",
+    "typescript": "6.0.3",
+    "wrangler": "4.176.2"
+  }
+}

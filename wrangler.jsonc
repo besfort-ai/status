@@ -1,0 +1,17 @@
+// Cloudflare Worker: checks the services every two minutes and serves the status page.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "status",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // Checks on our own domain go through the public front door, like a visitor.
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "assets": { "directory": "./public" },
+  "triggers": { "crons": ["*/2 * * * *"] },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "status", "database_id": "e9c3f282-00aa-4c75-8c75-b4270dfd4ac1" }
+  ]
+}
