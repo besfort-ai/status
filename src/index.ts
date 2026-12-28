@@ -66,7 +66,7 @@ async function tell(env: Env, kind: Kind, text: string, now: number): Promise<bo
 /** Warns before a free amount at Cloudflare is used up. Without USAGE_TOKEN nothing is read. */
 async function watchUsage(env: Env, now: number): Promise<void> {
   if (!env.USAGE_TOKEN) return;
-  const items = (await usage(env, now)) ?? (await usage(env, now));
+  const items = await usage(env, now);
   await env.DB.batch(alarms(items).map(([id, text]) => mark(env.DB, id, text, now)));
 }
 
@@ -110,7 +110,7 @@ export async function run(env: Env, now: number, pause?: number): Promise<void> 
   for (const result of saved) if (result.status === 'rejected') console.error('Not written down', result.reason);
 
   // What Telegram doesn't accept stays open and goes out with the next round.
-  const news = saved.some(({ status }) => status === 'rejected') ? undefined : await untold(env.DB).catch(() => undefined);
+  const news = saved.some(({ status }) => status === 'rejected') ? undefined : await untold(env.DB, now).catch(() => undefined);
   if (!news) return tellWithoutDatabase(env, down);
   if (news.length && (await tell(env, 'alarm', message(news, all), now))) await markTold(env.DB, news);
 
