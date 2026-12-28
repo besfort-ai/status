@@ -68,6 +68,8 @@ export async function usage({ USAGE_TOKEN, USAGE_ACCOUNT }: UsageEnv, now: numbe
     });
     const account = ((await response.json()) as Answer).data?.viewer.accounts[0];
     if (!account) throw new Error(`Error ${response.status}`);
+    // Whoever uses R2 has both. One without the other is a gap in the statistics, not a zero.
+    if (!account.storage.length !== !account.operations.length) throw new Error('R2 numbers are incomplete');
 
     const add = (numbers: number[]) => numbers.reduce((total, number) => total + number, 0);
     const operations = (wanted: (type: string) => boolean) =>
