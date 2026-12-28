@@ -15,7 +15,7 @@ const response = (slots: Slot[]) => {
 };
 
 /** The page behind the sign-in: every check with its technical details, and what went to the phone. */
-export function checksPage({ history, messages, all, usage, services, shown, working, broken, now, zone }: {
+export function checksPage({ history, messages, all, usage, services, shown, working, broken, now, zone, script }: {
   history: History;
   messages: Message[];
   /** Show every message and not only the newest. */
@@ -31,6 +31,8 @@ export function checksPage({ history, messages, all, usage, services, shown, wor
   broken: boolean;
   now: number;
   zone: string;
+  /** Whether the page loads your own script. */
+  script: boolean;
 }): string {
   const time = timeIn(zone);
   const ago = (at: number) => `${duration(now - at)} ago`;
@@ -94,7 +96,7 @@ export function checksPage({ history, messages, all, usage, services, shown, wor
     title: `${heading} · ${owner} checks`,
     // An open page loads again every minute, so it never shows an old state for long. It needs the address
     // without #messages, because with it a browser only scrolls there and loads nothing.
-    head: `  <meta http-equiv="refresh" content="60; url=/checks${all ? '?messages=all' : ''}">\n  <meta name="robots" content="noindex">`,
+    head: `  <meta http-equiv="refresh" content="60; url=/checks${all ? '?messages=all' : ''}">\n  <meta name="robots" content="noindex">${script ? '\n  <script src="/checks/extra.js" defer></script>' : ''}`,
     tone,
     heading,
     intro: `${checked ? `Last check: ${time(checked)}, ${ago(checked)}` : 'The first check runs within a few minutes.'}<br>Page from ${time(now)}, ${escape(zone)} time`,

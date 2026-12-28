@@ -4,7 +4,8 @@ import { check } from './check.ts';
 import { checksPage } from './checks.ts';
 import { address, maintenance, services, type Service } from './config.ts';
 import { page, unavailable } from './page.ts';
-import { acceptedSince, cleanUp, mark, markTold, messages, note, read, save, untold, type Kind } from './store.ts';
+import { results } from './results.ts';
+import { acceptedSince, cleanUp, extra, hasExtra, mark, markTold, messages, note, read, save, untold, type Kind } from './store.ts';
 import { alarms, usage, type UsageEnv } from './usage.ts';
 import { monday, summary } from './week.ts';
 
@@ -24,6 +25,7 @@ const policy = (forms: string) =>
   `default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action ${forms}; frame-ancestors 'none'`;
 const PUBLIC = { ...HEADERS, 'cache-control': 'public, max-age=60', 'content-security-policy': policy("'none'") };
 const PRIVATE = { ...HEADERS, 'cache-control': 'private, no-store', 'content-security-policy': policy("'self'") };
+const WITH_SCRIPT = { ...PRIVATE, 'content-security-policy': `${policy("'self'")}; script-src 'self'; connect-src 'self'` };
 
 const FAILED = { ...PUBLIC, 'cache-control': 'no-store', 'retry-after': '120' };
 
@@ -134,19 +136,35 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
     return new Response(null, { status: 303, headers: { location: '/checks', 'cache-control': 'no-store' } });
   }
 
+  if (url.pathname === '/checks/extra.js') {
+    const body = await extra(env.DB);
+    return body === undefined
+      ? new Response('Not found', { status: 404, headers: { 'cache-control': 'no-store' } })
+      : new Response(body, { headers: { ...PRIVATE, 'content-type': 'text/javascript; charset=utf-8' } });
+  }
+
   const { all, broken } = watched(env);
-  const [history, sent, items] = await Promise.all([read(env.DB, now), messages(env.DB, 10), env.USAGE_TOKEN ? usage(env, now) : undefined]);
-  const zone = (request.cf?.timezone as string | undefined) ?? 'UTC';
-  return new Response(checksPage({
-    history, messages: sent, all: url.searchParams.get('messages') === 'all', usage: env.USAGE_TOKEN ? { items } : undefined, services: all, broken, now, zone,
+  const [history, sent, items, script] = await Promise.all([
+    read(env.DB, now), messages(env.DB, 10), env.USAGE_TOKEN ? usage(env, now) : undefined, hasExtra(env.DB).catch(() => false),
+  ]);
+  const found = {
+    history, messages: sent, usage: env.USAGE_TOKEN ? { items } : undefined, services: all, broken, now,
     shown: services.map(({ id }) => id),
     working: all.map(({ id }) => id).filter((id) => planned(id, now)),
-  }), { headers: PRIVATE });
+  };
+  if (url.pathname === '/checks/results.json') {
+    return Response.json(results(found), { headers: { ...PRIVATE, 'content-type': 'application/json' } });
+  }
+  const zone = (request.cf?.timezone as string | undefined) ?? 'UTC';
+  return new Response(checksPage({ ...found, all: url.searchParams.get('messages') === 'all', zone, script }), { headers: script ? WITH_SCRIPT : PRIVATE });
 }
+
+/** The addresses behind the sign-in. */
+const CHECKS = ['/checks', '/checks/test', '/checks/results.json', '/checks/extra.js'];
 
 async function answer(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
-  if (url.pathname === '/checks' || url.pathname === '/checks/test') return checks(request, env, url);
+  if (CHECKS.includes(url.pathname)) return checks(request, env, url);
   if (url.pathname !== '/') return new Response('Not found', { status: 404 });
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 });
 

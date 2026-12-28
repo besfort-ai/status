@@ -1,0 +1,68 @@
+import type { Service } from './config.ts';
+import { recent, STALE, stateOf, sum, type State } from './layout.ts';
+import type { History, Message, Slot } from './store.ts';
+import { isUsage, type Usage } from './usage.ts';
+
+const iso = (seconds: number) => new Date(seconds * 1000).toISOString();
+const day = (seconds: number) => iso(seconds).slice(0, 10);
+
+/** Rounded down like on the pages, so 100 only stands where no check failed. Null without a check. */
+const uptime = (good: number, checks: number) => (checks ? Math.floor((good * 10_000) / checks) / 100 : null);
+const average = (ms: number, good: number) => (good ? Math.round(ms / good) : null);
+const span = (slots: Slot[]) => ({
+  checks: sum(slots, 'checks'),
+  uptime: uptime(sum(slots, 'good'), sum(slots, 'checks')),
+  responseMs: average(sum(slots, 'ms'), sum(slots, 'good')),
+});
+
+/** What the page with all checks shows, as data for another program. Times are UTC. */
+export function results({ history, messages, usage, services, shown, working, broken, now }: {
+  history: History;
+  messages: Message[];
+  usage?: { items: Usage[] | undefined } | undefined;
+  services: Service[];
+  shown: string[];
+  working: string[];
+  broken: boolean;
+  now: number;
+}) {
+  const checked = Math.max(0, ...history.services.filter(({ id }) => services.some((service) => service.id === id)).map((last) => last.checked));
+  return {
+    version: 1,
+    now: iso(now),
+    checker: {
+      state: !checked ? 'new' : checked < now - STALE ? 'stopped' : 'running',
+      lastCheck: checked ? iso(checked) : null,
+      /** False when the list in MORE_SERVICES has a mistake, so its services are missing here. */
+      listValid: !broken,
+    },
+    services: services.map(({ id, name, url }) => {
+      const last = history.services.find((candidate) => candidate.id === id);
+      const mine = (slots: Slot[]) => slots.filter(({ service }) => service === id);
+      const days = mine(history.days);
+      const state: State = working.includes(id) ? 'work' : stateOf(last, now);
+      return {
+        id, name, url, public: shown.includes(id), state,
+        checked: last ? iso(last.checked) : null,
+        responseMs: last?.up ? last.ms : null,
+        reason: last && !last.up ? last.reason : null,
+        spans: { hours24: span(mine(history.hours)), days7: span(recent(days, 7, now)), days30: span(recent(days, 30, now)), days90: span(days) },
+        days: days.map((slot) => ({ day: day(slot.at), ...span([slot]) })),
+      };
+    }),
+    outages: history.outages.filter((item) => !isUsage(item)).map(({ service, started, ended, reason, told_down, told_up }) => ({
+      service,
+      name: services.find(({ id }) => id === service)?.name ?? service,
+      started: iso(started),
+      ended: ended === null ? null : iso(ended),
+      reason,
+      alarmAccepted: !!told_down,
+      allClearAccepted: !!told_up,
+    })),
+    messages: messages.map(({ sent, kind, text, accepted }) => ({ sent: iso(sent), kind, text, accepted: !!accepted })),
+    /** Null when the free amounts aren't watched, `items` null when they can't be read. */
+    usage: usage ? {
+      items: usage.items?.map(({ id, name, used, free, bytes }) => ({ id, name, used, free, unit: bytes ? 'bytes' : 'count' })) ?? null,
+    } : null,
+  };
+}
