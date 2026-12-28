@@ -228,8 +228,8 @@ test('the checks page stays closed without the right sign-in', async () => {
     'another key': await token({ signedWith: stranger }),
   };
   for (const [what, jwt] of Object.entries(wrong)) {
-    for (const path of ['/checks', '/checks/test']) {
-      const response = await visit(path, { jwt, method: path === '/checks' ? 'GET' : 'POST', origin: 'https://status.example.com' });
+    for (const path of ['/checks', '/checks/test', '/checks/results.json', '/checks/extra.js']) {
+      const response = await visit(path, { jwt, method: path === '/checks/test' ? 'POST' : 'GET', origin: 'https://status.example.com' });
       assert.equal(response.status, 404, `${what} on ${path}`);
       assert.equal(await response.text(), 'Not found');
     }
@@ -267,6 +267,46 @@ test('the checks page shows three messages, and all of them after Show more', as
   assert.match(await html(), /Message 4.*Message 3.*Message 2.*href="\/checks\?messages=all#messages">Show more/s);
   assert.equal((await html()).includes('Message 1'), false);
   assert.match(await html('/checks?messages=all'), /Message 4.*Message 1.*Show less/s);
+});
+
+test('the checks page loads your own script only when there is one', async () => {
+  const jwt = await token();
+  const without = await visit('/checks', { jwt });
+  assert.equal((await without.text()).includes('<script'), false);
+  assert.equal(without.headers.get('content-security-policy')!.includes('script-src'), false);
+  assert.equal((await visit('/checks/extra.js', { jwt })).status, 404);
+
+  await env.DB.prepare("INSERT INTO extras (name, body) VALUES ('checks', ?)").bind('alert(1)').all();
+  const page = await visit('/checks', { jwt });
+  assert.match(await page.text(), /<script src="\/checks\/extra\.js" defer><\/script>/);
+  assert.match(page.headers.get('content-security-policy')!, /script-src 'self'; connect-src 'self'$/);
+  const script = await visit('/checks/extra.js', { jwt });
+  assert.equal(await script.text(), 'alert(1)');
+  assert.match(script.headers.get('content-type')!, /^text\/javascript/);
+  assert.equal(script.headers.get('cache-control'), 'private, no-store');
+  assert.equal((await visit('/checks/extra.js')).status, 404);
+});
+
+test('the results as JSON hold the same as the page with all checks', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  Object.assign(env, { TELEGRAM_TOKEN: 'secret-token', USAGE_TOKEN: 'usage-token', MORE_SERVICES: JSON.stringify([shop]) });
+  used = { storage: 170e6, writes: 636 };
+  answers[shop.url] = () => new Response('', { status: 503 });
+  await run(env, now, 0);
+  const response = await visit('/checks/results.json', { jwt: await token() });
+  assert.equal(response.headers.get('cache-control'), 'private, no-store');
+  assert.match(response.headers.get('content-type')!, /^application\/json/);
+  const text = await response.text();
+  for (const secret of ['secret-token', 'usage-token']) assert.equal(text.includes(secret), false, secret);
+  const data = JSON.parse(text);
+  assert.deepEqual(data.checker, { state: 'running', lastCheck: new Date(now * 1000).toISOString(), listValid: true });
+  const [first, second] = data.services;
+  assert.deepEqual([first.id, first.public, first.state, first.spans.hours24.uptime, first.days.length], ['website', true, 'up', 100, 1]);
+  assert.deepEqual([second.id, second.public, second.state, second.responseMs, second.spans.days90.uptime], ['shop', false, 'down', null, 0]);
+  assert.match(second.reason, /503/);
+  assert.deepEqual([data.outages.length, data.outages[0].name, data.outages[0].ended, data.outages[0].alarmAccepted], [1, 'Shop', null, true]);
+  assert.deepEqual([data.messages[0].kind, data.messages[0].accepted], ['alarm', true]);
+  assert.deepEqual(data.usage.items[0], { id: 'r2-storage', name: 'R2 storage', used: 170e6, free: 10e9, unit: 'bytes' });
 });
 
 test('the checks page says when the checker has stopped', async () => {

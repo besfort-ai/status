@@ -111,6 +111,17 @@ export async function acceptedSince(db: D1Database, kind: Kind, since: number): 
   return results.length > 0;
 }
 
+/** Your own script for the page with all checks, or undefined without one. */
+export async function extra(db: D1Database): Promise<string | undefined> {
+  const { results } = await db.prepare("SELECT body FROM extras WHERE name = 'checks'").all<{ body: string }>();
+  return results[0]?.body;
+}
+
+export async function hasExtra(db: D1Database): Promise<boolean> {
+  const { results } = await db.prepare("SELECT 1 FROM extras WHERE name = 'checks'").all();
+  return results.length > 0;
+}
+
 export async function cleanUp(db: D1Database, now: number): Promise<void> {
   const oldest = now - (now % DAY) - KEEP_DAYS * DAY;
   await db.batch([

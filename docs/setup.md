@@ -52,6 +52,10 @@ After a change in `src/config.ts`, run `npx wrangler deploy` again.
    - `ACCESS_AUD`: the audience tag of the application
    - `ACCESS_EMAIL`: your email address
 
+## Add your own script to the page with all checks
+
+`/checks` can load one script of yours. Run `npx wrangler d1 execute status --remote --file schema.sql` once if your database has no table `extras`. Then add a row to it, with `checks` as `name` and the script as `body`. The script can read the results on the page as JSON from `/checks/results.json`, behind the same sign-in. Delete the row to remove the script.
+
 ## Know before a free amount is used up
 
 You can get a message when your Cloudflare account has used 50% and 80% of the free amounts for R2, Workers and D1. Set two secrets with `npx wrangler secret put`:
