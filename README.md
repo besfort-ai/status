@@ -2,7 +2,7 @@
 
 **A status page for your services, and a message on your phone when one of them is down.**
 
-![The page says that everything works. Then a message arrives on the phone, "Shop: down since 14:04", and the page turns red. Four minutes later a second message says that the shop is back, and the page is green again.](.github/preview.gif)
+![The page says "All systems operational". Then a message arrives on the phone, "Shop: down since 14:04", and the page turns red. Four minutes later a second message says that the shop is back, and the page is green again.](.github/preview.gif)
 
 Ours is live at [status.besfort.ai](https://status.besfort.ai).
 

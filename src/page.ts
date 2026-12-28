@@ -33,10 +33,10 @@ export function page(history: History, now: number): string {
   const down = count('down');
   const unknown = count('unknown');
   const [tone, heading]: [Tone, string] =
-    down ? ['bad', down === 1 ? `${escape(rows.find(({ state }) => state === 'down')!.name)} is down` : down === rows.length ? 'Everything is down' : `${down} services are down`]
-    : unknown ? ['wait', unknown === rows.length ? 'No current data' : `No current data for ${unknown === 1 ? 'one service' : `${unknown} services`}`]
+    down ? ['bad', down === 1 ? `${escape(rows.find(({ state }) => state === 'down')!.name)} outage` : down === rows.length ? 'Major outage' : 'Partial outage']
+    : unknown ? ['wait', unknown === rows.length ? 'No recent checks' : `No recent checks for ${unknown === 1 ? 'one service' : `${unknown} services`}`]
     : count('work') ? ['wait', 'Planned maintenance']
-    : ['good', rows.length === 1 ? `${escape(rows[0]!.name)} works` : 'Everything works'];
+    : ['good', 'All systems operational'];
   const checked = Math.max(0, ...history.services.filter(({ id }) => nameOf(id)).map(({ checked }) => checked));
 
   const planned = current.length ? `<section><h2>Planned maintenance</h2><ul class="notes">${current.map(({ from, to, services: ids, text }) =>
@@ -52,10 +52,10 @@ export function page(history: History, now: number): string {
   <meta property="og:title" content="${escape(name)} status">
   <meta property="og:description" content="${escape(description)}">
   <meta property="og:url" content="${address}/">
-  <meta property="og:image" content="${address}/preview-2.png">
+  <meta property="og:image" content="${address}/preview-3.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="${escape(name)} status">
+  <meta property="og:image:alt" content="${escape(`${name} status: ${description}`)}">
   <meta name="twitter:card" content="summary_large_image">`,
     tone,
     heading,
