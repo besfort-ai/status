@@ -6,15 +6,20 @@ import { duration, timeIn } from './words.ts';
 
 const KINDS: Record<Kind, string> = { alarm: 'Alarm', week: 'Weekly summary', test: 'Test' };
 
+/** This many messages are visible before "Show more". */
+const SHOWN = 3;
+
 const response = (slots: Slot[]) => {
   const good = sum(slots, 'good');
   return good ? `${Math.round(sum(slots, 'ms') / good)} ms` : '–';
 };
 
 /** The page behind the sign-in: every check with its technical details, and what went to the phone. */
-export function checksPage({ history, messages, usage, services, shown, working, broken, now, zone }: {
+export function checksPage({ history, messages, all, usage, services, shown, working, broken, now, zone }: {
   history: History;
   messages: Message[];
+  /** Show every message and not only the newest. */
+  all: boolean;
   /** How much of the free amounts is used. Left out when nobody asked for it, empty when it can't be read. */
   usage?: { items: Usage[] | undefined } | undefined;
   services: Service[];
@@ -74,6 +79,10 @@ export function checksPage({ history, messages, usage, services, shown, working,
   const message = ({ sent, kind, text, accepted }: Message) =>
     `<li><strong>${KINDS[kind]}</strong> <span>${time(sent)}</span> <span class="state ${accepted ? 'up' : 'down'}">${accepted ? 'Accepted' : 'Not accepted'}</span><p>${escape(text)}</p></li>`;
 
+  // Whether all are shown is part of the address, so it stays that way when the page loads again.
+  const more = messages.length <= SHOWN ? ''
+    : all ? '<a href="/checks#messages">Show less</a>' : '<a href="/checks?messages=all#messages">Show more</a>';
+
   const outages = history.outages.filter((item) => !isUsage(item));
   const amounts = usage && `<section>
       <h2>Free amounts at Cloudflare</h2>
@@ -83,17 +92,19 @@ export function checksPage({ history, messages, usage, services, shown, working,
 
   return layout({
     title: `${heading} · ${owner} checks`,
-    // An open page loads again every minute, so it never shows an old state for long.
-    head: '  <meta http-equiv="refresh" content="60">\n  <meta name="robots" content="noindex">',
+    // An open page loads again every minute, so it never shows an old state for long. It needs the address
+    // without #messages, because with it a browser only scrolls there and loads nothing.
+    head: `  <meta http-equiv="refresh" content="60; url=/checks${all ? '?messages=all' : ''}">\n  <meta name="robots" content="noindex">`,
     tone,
     heading,
     intro: `${checked ? `Last check: ${time(checked)}, ${ago(checked)}` : 'The first check runs within a few minutes.'}<br>Page from ${time(now)}, ${escape(zone)} time`,
     main: `${broken ? '<section><h2>The list of further checks is not valid</h2><p class="quiet">MORE_SERVICES has to be a JSON list, and each entry needs its own <code>id</code>, a <code>name</code> and a <code>url</code>. Until then only the services on the public page are checked.</p></section>' : ''}
     <ul class="services" role="list">${rows.map(({ html }) => html).join('')}</ul>
-    <section>
+    <section class="messages" id="messages">
       <div class="head"><h2>Messages to your phone</h2><form method="post" action="/checks/test"><button>Send a test</button></form></div>
       <p class="quiet">Accepted means that Telegram took the message. A summary comes every Monday. If none came, send a test.</p>
-      ${messages.length ? `<ul class="notes" role="list">${messages.map(message).join('')}</ul>` : ''}
+      ${messages.length ? `<ul class="notes" role="list">${messages.slice(0, all ? undefined : SHOWN).map(message).join('')}</ul>` : ''}
+      ${more}
     </section>
     ${amounts ?? ''}
     <section><h2>Outages in the last 90 days</h2>${outages.length ? `<ul class="notes" role="list">${outages.map(outage).join('')}</ul>` : '<p class="quiet">None.</p>'}</section>`,

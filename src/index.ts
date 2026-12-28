@@ -138,7 +138,7 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
   const [history, sent, items] = await Promise.all([read(env.DB, now), messages(env.DB, 10), env.USAGE_TOKEN ? usage(env, now) : undefined]);
   const zone = (request.cf?.timezone as string | undefined) ?? 'UTC';
   return new Response(checksPage({
-    history, messages: sent, usage: env.USAGE_TOKEN ? { items } : undefined, services: all, broken, now, zone,
+    history, messages: sent, all: url.searchParams.get('messages') === 'all', usage: env.USAGE_TOKEN ? { items } : undefined, services: all, broken, now, zone,
     shown: services.map(({ id }) => id),
     working: all.map(({ id }) => id).filter((id) => planned(id, now)),
   }), { headers: PRIVATE });
