@@ -1,0 +1,91 @@
+import type { Service } from './config.ts';
+import { bars, escape, layout, pill, recent, STALE, stateOf, sum, uptime, type State, type Tone } from './layout.ts';
+import type { History, Kind, Message, Outage, Slot } from './store.ts';
+import { duration, timeIn } from './words.ts';
+
+const KINDS: Record<Kind, string> = { alarm: 'Alarm', week: 'Weekly summary', test: 'Test' };
+
+const response = (slots: Slot[]) => {
+  const good = sum(slots, 'good');
+  return good ? `${Math.round(sum(slots, 'ms') / good)} ms` : '–';
+};
+
+/** The page behind the sign-in: every check with its technical details, and what went to the phone. */
+export function checksPage({ history, messages, services, shown, working, broken, now, zone }: {
+  history: History;
+  messages: Message[];
+  services: Service[];
+  /** Ids of the services on the public page. */
+  shown: string[];
+  /** Ids of the services in planned maintenance. */
+  working: string[];
+  /** The list in MORE_SERVICES can't be read. */
+  broken: boolean;
+  now: number;
+  zone: string;
+}): string {
+  const time = timeIn(zone);
+  const ago = (at: number) => `${duration(now - at)} ago`;
+
+  const rows = services.map(({ id, name, url }) => {
+    const last = history.services.find((candidate) => candidate.id === id);
+    const mine = (slots: Slot[]) => slots.filter(({ service }) => service === id);
+    const days = mine(history.days);
+    const spans = [mine(history.hours), recent(days, 7, now), recent(days, 30, now), days];
+    const state: State = working.includes(id) ? 'work' : stateOf(last, now);
+    const cells = (value: (slots: Slot[]) => string) => spans.map((slots) => `<td>${value(slots)}</td>`).join('');
+    const facts = !last ? 'Not checked yet'
+      : `${last.up ? `Answered in ${last.ms} ms` : escape(last.reason)}, checked ${time(last.checked)}`;
+    return { name, state, html: `<li class="service">
+        <div class="head"><h2>${escape(name)}</h2>${pill(state)}</div>
+        <p class="facts">${facts}</p>
+        <p class="facts"><a href="${escape(url)}">${escape(url.replace(/^https:\/\/|\/$/g, ''))}</a> · ${shown.includes(id) ? 'On the public page' : 'Only on this page'}</p>
+        ${bars(days, now)}
+        <table>
+          <tr><td></td><th scope="col">24 hours</th><th scope="col">7 days</th><th scope="col">30 days</th><th scope="col">90 days</th></tr>
+          <tr><th scope="row">Uptime</th>${cells(uptime)}</tr>
+          <tr><th scope="row">Response</th>${cells(response)}</tr>
+        </table>
+      </li>` };
+  });
+
+  const checked = Math.max(0, ...history.services.filter(({ id }) => services.some((service) => service.id === id)).map((last) => last.checked));
+  const paused = rows.filter(({ state }) => state === 'work');
+  const down = rows.filter(({ state }) => state === 'down');
+  const unknown = rows.filter(({ state }) => state === 'unknown');
+  const [tone, heading]: [Tone, string] =
+    !checked ? ['wait', 'No check has run yet']
+    : paused.length === rows.length ? ['wait', 'Planned maintenance']
+    : checked < now - STALE ? ['bad', 'The checker has stopped']
+    : down.length ? ['bad', down.length === 1 ? `${escape(down[0]!.name)} is down` : `${down.length} of ${rows.length} are down`]
+    : broken ? ['bad', 'Some checks can’t be read']
+    : unknown.length ? ['wait', `No current data for ${unknown.length} of ${rows.length}`]
+    : paused.length ? ['wait', `Planned maintenance for ${paused.length} of ${rows.length}`]
+    : ['good', rows.length === 1 ? 'The check works' : `All ${rows.length} checks work`];
+
+  const outage = ({ service, started, ended, reason, told_down, told_up }: Outage) => {
+    const name = services.find(({ id }) => id === service)?.name ?? service;
+    const alarm = !told_down ? 'Alarm not accepted yet' : ended !== null && !told_up ? 'Alarm accepted, the all-clear not yet' : 'Alarm accepted';
+    return `<li><strong>${escape(name)}</strong> <span>${time(started)}, ${ended === null ? `for ${duration(now - started)} now` : `for ${duration(ended - started)}`}</span><p>${escape(reason)}. ${alarm}.</p></li>`;
+  };
+  const message = ({ sent, kind, text, accepted }: Message) =>
+    `<li><strong>${KINDS[kind]}</strong> <span>${time(sent)}</span> <span class="state ${accepted ? 'up' : 'down'}">${accepted ? 'Accepted' : 'Not accepted'}</span><p>${escape(text)}</p></li>`;
+
+  return layout({
+    title: `${heading} · Besfort checks`,
+    // An open page loads again every minute, so it never shows an old state for long.
+    head: '  <meta http-equiv="refresh" content="60">\n  <meta name="robots" content="noindex">',
+    tone,
+    heading,
+    intro: `${checked ? `Last check: ${time(checked)}, ${ago(checked)}` : 'The first check runs within a few minutes.'}<br>Page from ${time(now)}, ${escape(zone)} time`,
+    main: `${broken ? '<section><h2>The list of further checks is not valid</h2><p class="quiet">MORE_SERVICES has to be a JSON list, and each entry needs its own id, a name and an address. Until then only the services on the public page are checked.</p></section>' : ''}
+    <ul class="services">${rows.map(({ html }) => html).join('')}</ul>
+    <section>
+      <div class="head"><h2>Messages to your phone</h2><form method="post" action="/checks/test"><button>Send a test</button></form></div>
+      <p class="quiet">Accepted means that Telegram took the message. A summary comes every Monday. If it is missing, look here.</p>
+      ${messages.length ? `<ul class="notes">${messages.map(message).join('')}</ul>` : ''}
+    </section>
+    <section><h2>Outages in the last 90 days</h2>${history.outages.length ? `<ul class="notes">${history.outages.map(outage).join('')}</ul>` : '<p class="quiet">None.</p>'}</section>`,
+    footer: '<a href="/">Public page</a>',
+  });
+}

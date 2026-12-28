@@ -15,5 +15,8 @@
     "@types/node": "24.19.5",
     "typescript": "6.0.3",
     "wrangler": "4.176.2"
+  },
+  "dependencies": {
+    "jose": "6.3.1"
   }
 }

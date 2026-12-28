@@ -18,8 +18,8 @@ export function message(outages: Outage[], services: Service[]): string {
   return [...lines, address].join('\n');
 }
 
-/** Says whether the message went out. If not, the next run sends it again. */
-export async function alarm(env: AlarmEnv, outages: Outage[], services: Service[]): Promise<boolean> {
+/** Says whether Telegram accepted the message. */
+export async function send(env: AlarmEnv, text: string): Promise<boolean> {
   if (!env.TELEGRAM_TOKEN || !env.TELEGRAM_CHAT) {
     console.error('No alarm set up: TELEGRAM_TOKEN or TELEGRAM_CHAT is missing');
     return false;
@@ -28,19 +28,15 @@ export async function alarm(env: AlarmEnv, outages: Outage[], services: Service[
     const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/sendMessage`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: env.TELEGRAM_CHAT,
-        text: message(outages, services),
-        link_preview_options: { is_disabled: true },
-      }),
+      body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT, text, link_preview_options: { is_disabled: true } }),
       signal: AbortSignal.timeout(10_000),
     });
     await response.body?.cancel();
-    if (!response.ok) console.error(`Alarm not sent: error ${response.status}`);
+    if (!response.ok) console.error(`Message not sent: error ${response.status}`);
     return response.ok;
   } catch {
     // The error could hold the address with the token in it, so it stays out of the log.
-    console.error('Alarm not sent: no answer');
+    console.error('Message not sent: no answer');
     return false;
   }
 }

@@ -1,49 +1,108 @@
-import { alarm, type AlarmEnv } from './alarm.ts';
+import { signedIn, type AccessEnv } from './access.ts';
+import { message, send, type AlarmEnv } from './alarm.ts';
 import { check } from './check.ts';
+import { checksPage } from './checks.ts';
 import { address, maintenance, services, type Service } from './config.ts';
 import { page } from './page.ts';
-import { cleanUp, markTold, read, save, untold } from './store.ts';
+import { acceptedSince, cleanUp, mark, markTold, messages, note, read, save, untold, type Kind } from './store.ts';
+import { monday, summary } from './week.ts';
 
-export interface Env extends AlarmEnv {
+export interface Env extends AlarmEnv, AccessEnv {
   DB: D1Database;
-  /** Services that are checked but not on the page, as a JSON list in the form of src/config.ts. */
+  /** Services that are checked but not on the public page, as a JSON list in the form of src/config.ts. */
   MORE_SERVICES?: string;
 }
 
 const HEADERS = {
   'content-type': 'text/html; charset=utf-8',
-  'cache-control': 'public, max-age=60',
-  'content-security-policy':
-    "default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'strict-transport-security': 'max-age=31536000',
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'strict-origin-when-cross-origin',
 };
+const policy = (forms: string) =>
+  `default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action ${forms}; frame-ancestors 'none'`;
+const PUBLIC = { ...HEADERS, 'cache-control': 'public, max-age=60', 'content-security-policy': policy("'none'") };
+const PRIVATE = { ...HEADERS, 'cache-control': 'private, no-store', 'content-security-policy': policy("'self'") };
+
+const seconds = () => Math.floor(Date.now() / 1000);
 
 export const planned = (id: string, now: number) =>
   maintenance.some(({ from, to, services }) =>
     services.includes(id) && Date.parse(from) <= now * 1000 && now * 1000 < Date.parse(to));
 
-function watched({ MORE_SERVICES }: Env): Service[] {
-  if (!MORE_SERVICES) return services;
+const isService = (entry: Partial<Service> | null): entry is Service =>
+  [entry?.id, entry?.name, entry?.url, entry?.word ?? 'none'].every((value) => typeof value === 'string' && value);
+
+/** All services. A mistake in MORE_SERVICES must not stop the others, so then its list is left out as a whole. */
+function watched({ MORE_SERVICES }: Env): { all: Service[]; broken: boolean } {
+  if (!MORE_SERVICES) return { all: services, broken: false };
   try {
-    return [...services, ...(JSON.parse(MORE_SERVICES) as Service[])];
+    const more: unknown = JSON.parse(MORE_SERVICES);
+    if (Array.isArray(more) && more.every(isService)) {
+      const all = [...services, ...more];
+      if (new Set(all.map(({ id }) => id)).size === all.length) return { all, broken: false };
+    }
   } catch {
-    console.error('MORE_SERVICES is not a JSON list');
-    return services;
+    // Not JSON: broken, like a list with a mistake in it.
   }
+  console.error('MORE_SERVICES is not a valid list');
+  return { all: services, broken: true };
+}
+
+/** Sends a message to the phone and writes down whether Telegram accepted it. */
+async function tell(env: Env, kind: Kind, text: string, now: number): Promise<boolean> {
+  const accepted = await send(env, text);
+  try {
+    await note(env.DB, { sent: now, kind, text, accepted: accepted ? 1 : 0 });
+  } catch (error) {
+    console.error('Message not written down', error);
+  }
+  return accepted;
 }
 
 /** One round: check everything, write it down, then tell about what changed. */
 export async function run(env: Env, now: number, pause?: number): Promise<void> {
-  const all = watched(env);
+  const { all, broken } = watched(env);
   const due = all.filter(({ id }) => !planned(id, now));
-  await Promise.all(due.map(async (service) => save(env.DB, service.id, await check(service, pause), now)));
+  const saved = await Promise.allSettled([
+    ...due.map(async (service) => save(env.DB, service.id, await check(service, pause), now)),
+    // A list that can't be read is reported like an outage, with one message now and one when it is right again.
+    mark(env.DB, 'MORE_SERVICES', broken ? 'The list is not valid, so its services are not checked' : '', now).run(),
+  ]);
+  for (const result of saved) if (result.status === 'rejected') console.error('Check not written down', result.reason);
 
+  // What Telegram doesn't accept stays open and goes out with the next round.
   const news = await untold(env.DB);
-  if (news.length && (await alarm(env, news, all))) await markTold(env.DB, news);
+  if (news.length && (await tell(env, 'alarm', message(news, all), now))) await markTold(env.DB, news);
+
+  const start = monday(now);
+  if (start !== undefined && !(await acceptedSince(env.DB, 'week', start))) {
+    await tell(env, 'week', summary(await read(env.DB, now), all, broken, now), now);
+  }
 
   if (now % 86400 < 120) await cleanUp(env.DB, now);
+}
+
+/** The pages behind the sign-in. Without a valid one the answer is "Not found". */
+async function checks(request: Request, env: Env, url: URL): Promise<Response> {
+  if (!(await signedIn(request, env))) return new Response('Not found', { status: 404, headers: { 'cache-control': 'no-store' } });
+  const now = seconds();
+
+  if (url.pathname === '/checks/test') {
+    // Only the button on our own page counts, not a form on another website.
+    if (request.method !== 'POST' || request.headers.get('origin') !== url.origin) return new Response(null, { status: 403 });
+    await tell(env, 'test', '🔔 Test. Alarms reach this phone.', now);
+    return new Response(null, { status: 303, headers: { location: '/checks', 'cache-control': 'no-store' } });
+  }
+
+  const { all, broken } = watched(env);
+  const [history, sent] = await Promise.all([read(env.DB, now), messages(env.DB, 10)]);
+  const zone = (request.cf?.timezone as string | undefined) ?? 'UTC';
+  return new Response(checksPage({
+    history, messages: sent, services: all, broken, now, zone,
+    shown: services.map(({ id }) => id),
+    working: all.map(({ id }) => id).filter((id) => planned(id, now)),
+  }), { headers: PRIVATE });
 }
 
 export default {
@@ -53,6 +112,7 @@ export default {
 
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname === '/checks' || url.pathname === '/checks/test') return checks(request, env, url);
     if (url.pathname !== '/') return new Response('Not found', { status: 404 });
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 });
 
@@ -60,8 +120,8 @@ export default {
     const key = new Request(address);
     let response = await caches.default.match(key);
     if (!response) {
-      const now = Math.floor(Date.now() / 1000);
-      response = new Response(page(await read(env.DB, now), now), { headers: HEADERS });
+      const now = seconds();
+      response = new Response(page(await read(env.DB, now), now), { headers: PUBLIC });
       ctx.waitUntil(caches.default.put(key, response.clone()));
     }
     return response;

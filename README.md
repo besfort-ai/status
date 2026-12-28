@@ -9,7 +9,9 @@ Checks our website every two minutes, shows the result on one page and sends a m
 - A failed check is repeated twice, 10 seconds apart. Only when all three fail is the service down.
 - You get one message when a service goes down and one when it is back. If a message can't be sent, it is sent again with the next round.
 - During planned maintenance a service isn't checked, so it raises no alarm and doesn't count against the uptime.
-- The page shows the uptime for 24 hours, 7, 30 and 90 days, and the outages of the last 90 days. It works without JavaScript and sets no cookies.
+- The page shows the uptime and the outages of the last 90 days. It works without JavaScript and sets no cookies.
+- A second page, `/checks`, is only for you. It shows every check with its response times, the reason for each outage and which messages Telegram accepted, and it has a button that sends a test. It says so when the checker itself has stopped.
+- Every Monday you get a short summary of the last seven days, also when nothing was down. If it doesn't come, look at `/checks`.
 
 It can't tell you about an outage of Cloudflare itself, because it runs there.
 
@@ -21,21 +23,31 @@ Add one entry in [`src/config.ts`](src/config.ts):
 { id: 'shop', name: 'Shop', url: 'https://shop.example.com/', word: 'Basket' }
 ```
 
-To check something without showing it on the page, put it as a JSON list in the same form into the Worker's secret `MORE_SERVICES`: `npx wrangler secret put MORE_SERVICES`.
+To check something without showing it on the public page, put it as a JSON list in the same form into the Worker's secret `MORE_SERVICES`: `npx wrangler secret put MORE_SERVICES`. You get a message when that list has a mistake.
 
-Keep both lists together to 16 services or fewer: a round makes up to three requests for each one, and one more for the message. Planned maintenance goes into `src/config.ts` too.
+Keep both lists together to six services or fewer, so that all of them can be checked at the same time. Planned maintenance goes into `src/config.ts`. In a public repo everybody can read it there, so leave out services that you don't want to show.
 
 ## Set it up for yourself
 
 1. Copy this repo and run `npm install`.
-2. Put your own services and address in `src/config.ts`, your name in `src/page.ts` and `src/check.ts`, and your logo in `src/page.ts` and `public/`.
+2. Put your own services and address in `src/config.ts`, your name in `src/page.ts`, `src/checks.ts`, `src/check.ts` and `scripts/check-live.sh`, and your logo in `src/layout.ts` and `public/`.
 3. Run `npx wrangler d1 create status` and put the id it shows into `wrangler.jsonc`.
 4. Run `npx wrangler d1 execute status --remote --file schema.sql`.
 5. Make a Telegram bot with [@BotFather](https://t.me/BotFather) and press Start in the chat with it.
-6. Run `npx wrangler deploy`, then `npx wrangler secret put TELEGRAM_TOKEN` and `npx wrangler secret put TELEGRAM_CHAT`. The second one is the number of your chat with the bot. You find it as `chat.id` in the answer of `https://api.telegram.org/bot<token>/getUpdates`, after you have pressed Start.
+6. Run `npx wrangler deploy`, then `npx wrangler secret put TELEGRAM_TOKEN` and `npx wrangler secret put TELEGRAM_CHAT`. The second one is the number of your chat with the bot. You find it as `chat.id` in the answer of `https://api.telegram.org/bot<token>/getUpdates`.
 7. Connect your own address to the Worker in the Cloudflare dashboard.
 
 `npm run dev` starts it on your computer. Open `/__scheduled` there to run a round of checks. `npm test` runs the tests.
+
+## Open the page with all checks
+
+`/checks` answers "Not found" until this is done:
+
+1. Turn on Cloudflare Zero Trust and connect the service you sign in with.
+2. Add a self-hosted Access application for `status.example.com/checks` with one rule that allows only your email address.
+3. Set three secrets with `npx wrangler secret put`: `ACCESS_TEAM` is your team name, `ACCESS_AUD` is the audience tag of the application, and `ACCESS_EMAIL` is your email address.
+
+The Worker also checks every sign-in itself. Without a valid one, `/checks` answers "Not found".
 
 ## Licence
 

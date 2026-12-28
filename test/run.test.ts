@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
-import { beforeEach, test } from 'node:test';
+import { before, beforeEach, test } from 'node:test';
+import { exportJWK, generateKeyPair, SignJWT, type CryptoKey } from 'jose';
 import { maintenance, services } from '../src/config.ts';
-import { planned, run, type Env } from '../src/index.ts';
+import worker, { planned, run, type Env } from '../src/index.ts';
 import { page } from '../src/page.ts';
-import { read } from '../src/store.ts';
+import { messages, read } from '../src/store.ts';
 import { percent } from '../src/words.ts';
 import { database } from './d1.ts';
 
+// A Sunday, so no weekly summary goes out.
 const START = Date.parse('2027-01-10T12:00Z') / 1000;
+const MONDAY = Date.parse('2027-01-11T07:00Z') / 1000;
 const website = services[0]!;
 const shop = { id: 'shop', name: 'Shop', url: 'https://shop.example.com/', word: 'Basket' };
 
@@ -16,12 +19,23 @@ let answers: Record<string, () => Response>;
 let requests: string[];
 let sent: string[];
 let phone: boolean;
+let key: CryptoKey;
+let certs: object;
+
+before(async () => {
+  const pair = await generateKeyPair('RS256');
+  key = pair.privateKey;
+  certs = { keys: [{ ...(await exportJWK(pair.publicKey)), kid: '1', alg: 'RS256' }] };
+});
 
 const good = (word = '') => () => new Response(`<p>${word}</p>`);
 const round = (minutes: number) => run(env, START + minutes * 60, 0);
 
 beforeEach(() => {
-  env = { DB: database(), TELEGRAM_TOKEN: 'token', TELEGRAM_CHAT: '1' };
+  env = {
+    DB: database(), TELEGRAM_TOKEN: 'token', TELEGRAM_CHAT: '1',
+    ACCESS_TEAM: 'team', ACCESS_AUD: 'checks', ACCESS_EMAIL: 'me@example.com',
+  };
   services.splice(0, services.length, website);
   answers = { [website.url]: good(website.word), [shop.url]: good(shop.word) };
   requests = [];
@@ -34,6 +48,7 @@ beforeEach(() => {
       sent.push(JSON.parse(String(init?.body)).text);
       return new Response('{}');
     }
+    if (String(url) === 'https://team.cloudflareaccess.com/cdn-cgi/access/certs') return Response.json(certs);
     requests.push(url);
     return answers[url]!();
   }) as typeof fetch;
@@ -44,7 +59,7 @@ test('says nothing while everything works', async () => {
   await round(2);
   assert.deepEqual(sent, []);
   const html = page(await read(env.DB, START + 150), START + 150);
-  assert.match(html, /Everything works/);
+  assert.match(html, /<h1>Website works<\/h1>/);
   assert.match(html, /100%/);
 });
 
@@ -135,16 +150,14 @@ test('uptime is rounded down to two digits', () => {
   assert.equal(percent(99_999, 100_000), '99.99%');
 });
 
-test('uptime counts every period on its own', async () => {
+test('uptime says since when it counts', async () => {
   answers[website.url] = () => new Response('', { status: 500 });
   await run(env, START - 10 * 86400, 0);
   answers[website.url] = good(website.word);
   await round(0);
-  const html = page(await read(env.DB, START), START);
-  const [first] = html.split('</dl>');
-  assert.match(first!, /7 days<\/dt><dd>100%/);
-  assert.match(first!, /30 days<\/dt><dd>50%/);
-  assert.match(first!, /90 days<\/dt><dd>50%/);
+  assert.match(page(await read(env.DB, START), START), /Uptime since 31 Dec: <strong>50%/);
+  const later = START + 79 * 86400;
+  assert.match(page(await read(env.DB, later), later), /Uptime in the last 90 days: <strong>50%/);
 });
 
 test('data older than 90 days is deleted', async () => {
@@ -162,18 +175,11 @@ test('a service in MORE_SERVICES raises an alarm and stays off the page', async 
   assert.equal(sent.length, 1);
   assert.match(sent[0]!, /Shop: down since/);
   const html = page(await read(env.DB, START), START);
-  assert.match(html, /Everything works/);
+  assert.match(html, /<h1>Website works<\/h1>/);
   assert.equal(/shop|shelves/i.test(html), false);
 });
 
-test('the website is still checked when MORE_SERVICES is broken', async () => {
-  env.MORE_SERVICES = '[{';
-  answers[website.url] = () => new Response('', { status: 503 });
-  await round(0);
-  assert.match(sent[0]!, /Website: down since/);
-});
-
-test('the page shows results only, no settings and no reasons', async () => {
+test('the public page shows results only, no settings and no reasons', async () => {
   env.TELEGRAM_TOKEN = 'secret-token';
   answers[website.url] = () => new Response('internal details', { status: 500 });
   await round(0);
@@ -181,4 +187,166 @@ test('the page shows results only, no settings and no reasons', async () => {
   for (const hidden of ['secret-token', 'internal details', 'TELEGRAM', 'error 500']) {
     assert.equal(html.includes(hidden), false, hidden);
   }
+});
+
+interface Claims { email?: string; audience?: string; issuer?: string; expires?: string; signedWith?: CryptoKey }
+
+const token = ({ email = 'me@example.com', audience = 'checks', issuer = 'https://team.cloudflareaccess.com', expires = '1h', signedWith = key }: Claims = {}) =>
+  new SignJWT({ email }).setProtectedHeader({ alg: 'RS256', kid: '1' })
+    .setIssuer(issuer).setAudience(audience).setIssuedAt().setExpirationTime(expires).sign(signedWith);
+
+const visit = (path: string, { jwt, method = 'GET', origin }: { jwt?: string; method?: string; origin?: string } = {}) =>
+  worker.fetch(new Request(`https://status.example.com${path}`, {
+    method,
+    headers: { ...(jwt && { 'cf-access-jwt-assertion': jwt }), ...(origin && { origin }) },
+  }) as Parameters<typeof worker.fetch>[0], env, {} as ExecutionContext) as Promise<Response>;
+
+test('the checks page stays closed without the right sign-in', async () => {
+  const stranger = (await generateKeyPair('RS256')).privateKey;
+  const wrong: Record<string, string | undefined> = {
+    'no token': undefined,
+    'no real token': 'abc.def.ghi',
+    'another person': await token({ email: 'you@example.com' }),
+    'another application': await token({ audience: 'other' }),
+    'another team': await token({ issuer: 'https://other.cloudflareaccess.com' }),
+    'too old': await token({ expires: '-1h' }),
+    'another key': await token({ signedWith: stranger }),
+  };
+  for (const [what, jwt] of Object.entries(wrong)) {
+    for (const path of ['/checks', '/checks/test']) {
+      const response = await visit(path, { jwt, method: path === '/checks' ? 'GET' : 'POST', origin: 'https://status.example.com' });
+      assert.equal(response.status, 404, `${what} on ${path}`);
+      assert.equal(await response.text(), 'Not found');
+    }
+  }
+  assert.deepEqual(sent, []);
+
+  assert.equal((await visit('/checks', { jwt: await token({ email: 'Me@Example.com' }) })).status, 200);
+  const jwt = await token();
+  assert.equal((await visit('/checks', { jwt })).status, 200);
+  for (const setting of ['ACCESS_TEAM', 'ACCESS_AUD', 'ACCESS_EMAIL'] as const) {
+    const { [setting]: value } = env;
+    delete env[setting];
+    assert.equal((await visit('/checks', { jwt })).status, 404, `without ${setting}`);
+    env[setting] = value;
+  }
+});
+
+test('the checks page shows hidden checks, reasons and alarms, and is never stored', async () => {
+  env.MORE_SERVICES = JSON.stringify([shop]);
+  answers[shop.url] = () => new Response('', { status: 503 });
+  await run(env, Math.floor(Date.now() / 1000), 0);
+  const response = await visit('/checks', { jwt: await token() });
+  assert.equal(response.headers.get('cache-control'), 'private, no-store');
+  const html = await response.text();
+  for (const shown of ['Shop is down', 'Answered with error 503', 'Only on this page', 'On the public page', 'Alarm accepted', 'shop.example.com']) {
+    assert.ok(html.includes(shown), shown);
+  }
+});
+
+test('the checks page says when the checker has stopped', async () => {
+  await run(env, Math.floor(Date.now() / 1000) - 3600, 0);
+  const html = await (await visit('/checks', { jwt: await token() })).text();
+  assert.match(html, /<h1>The checker has stopped<\/h1>/);
+  assert.match(html, /No current data/);
+  assert.equal(html.includes('>Works<'), false);
+});
+
+test('the checks page says when MORE_SERVICES is broken', async () => {
+  env.MORE_SERVICES = '[{';
+  await run(env, Math.floor(Date.now() / 1000), 0);
+  assert.match(await (await visit('/checks', { jwt: await token() })).text(), /MORE_SERVICES has to be a JSON list/);
+});
+
+test('the button sends a test, a form on another website does not', async () => {
+  const jwt = await token();
+  assert.equal((await visit('/checks/test', { jwt, method: 'POST', origin: 'https://evil.example.com' })).status, 403);
+  assert.equal((await visit('/checks/test', { jwt, method: 'POST' })).status, 403);
+  assert.equal((await visit('/checks/test', { jwt })).status, 403);
+  assert.deepEqual(sent, []);
+
+  const response = await visit('/checks/test', { jwt, method: 'POST', origin: 'https://status.example.com' });
+  assert.equal(response.status, 303);
+  assert.equal(sent.length, 1);
+  assert.match(await (await visit('/checks', { jwt })).text(), /<strong>Test<\/strong>.*Accepted/);
+
+  phone = false;
+  await visit('/checks/test', { jwt, method: 'POST', origin: 'https://status.example.com' });
+  assert.match(await (await visit('/checks', { jwt })).text(), /<strong>Test<\/strong>.*Not accepted/);
+});
+
+/** Adds full days of good checks before today. */
+const history = (now: number, from: number, to: number, checks = 720) =>
+  Promise.all(Array.from({ length: from - to + 1 }, (_, index) =>
+    env.DB.batch([env.DB.prepare("INSERT INTO days (service, day, checks, good, ms) VALUES ('website', ?1, ?2, ?2, 0)")
+      .bind(now - (now % 86400) - (to + index) * 86400, checks)])));
+const morning = () => env.DB.batch([env.DB.prepare("INSERT INTO days (service, day, checks, good, ms) VALUES ('website', ?1, 210, 210, 0)").bind(MONDAY - (MONDAY % 86400))]);
+
+test('one summary every Monday, also when the first try fails', async () => {
+  await history(MONDAY, 10, 1);
+  await morning();
+  await run(env, MONDAY - 86400, 0);
+  assert.deepEqual(sent, []);
+  phone = false;
+  await run(env, MONDAY, 0);
+  await run(env, MONDAY + 120, 0);
+  assert.equal((await messages(env.DB, 10)).length, 1);
+  phone = true;
+  await run(env, MONDAY + 240, 0);
+  await run(env, MONDAY + 360, 0);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!, /^🟢 Last 7 days: the check ran, nothing was down\.$/m);
+  await run(env, MONDAY + 7 * 86400, 0);
+  assert.equal(sent.length, 2);
+});
+
+test('the first summary does not claim seven days', async () => {
+  await run(env, MONDAY, 0);
+  assert.match(sent[0]!, /^🟢 Since 11 Jan: the check ran/);
+});
+
+test('the summary names outages, maintenance and missing checks', async () => {
+  await history(MONDAY, 10, 4);
+  await history(MONDAY, 2, 1);
+  await history(MONDAY, 3, 3, 360);
+  maintenance.push({ from: '2027-01-09T10:00Z', to: '2027-01-09T12:00Z', services: ['website'], text: 'Moving' });
+  await env.DB.batch([env.DB.prepare("INSERT INTO outages (service, started, ended, reason, told_down, told_up) VALUES ('website', ?1, ?2, 'No answer', 1, 1)")
+    .bind(MONDAY - 3 * 86400, MONDAY - 3 * 86400 + 600)]);
+  await run(env, MONDAY, 0);
+  assert.deepEqual(sent[0]!.split('\n').slice(0, 5), [
+    '🟠 Last 7 days:',
+    'Website: down once, 10 min in total.',
+    'Website: planned maintenance of 2 h, not checked.',
+    'Website: no checks for 12 h on 8 Jan.',
+    'Website: no checks for 6 h 58 min on 11 Jan.',
+  ]);
+});
+
+test('a mistake in MORE_SERVICES raises one alarm and stops nothing else', async () => {
+  const mistakes = ['[{', '"shop"', '[1]', '[null]', '[{"name":"Shop","url":"https://shop.example.com/"}]',
+    '[{"id":"shop","url":"https://shop.example.com/"}]', '[{"id":"shop","name":"Shop"}]',
+    '[{"id":"website","name":"Other","url":"https://shop.example.com/"}]'];
+  for (const mistake of mistakes) {
+    env.DB = database();
+    env.MORE_SERVICES = mistake;
+    sent = [];
+    answers[website.url] = () => new Response('', { status: 503 });
+    await round(0);
+    await round(2);
+    assert.equal(sent.length, 1, mistake);
+    assert.match(sent[0]!, /MORE_SERVICES: down since/, mistake);
+    assert.match(sent[0]!, /Website: down since/, mistake);
+    assert.equal(page(await read(env.DB, START), START).includes('MORE_SERVICES'), false);
+  }
+  env.MORE_SERVICES = JSON.stringify([shop]);
+  sent = [];
+  await round(4);
+  assert.match(sent[0]!, /MORE_SERVICES: back after 4 min/);
+});
+
+test('the checks page does not call maintenance a stopped checker', async () => {
+  const now = Date.now();
+  maintenance.push({ from: new Date(now - 3_600_000).toISOString(), to: new Date(now + 3_600_000).toISOString(), services: ['website'], text: 'Moving' });
+  await run(env, Math.floor(now / 1000) - 7200, 0);
+  assert.match(await (await visit('/checks', { jwt: await token() })).text(), /<h1>Planned maintenance<\/h1>/);
 });
