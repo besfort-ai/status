@@ -43,11 +43,17 @@ Keep both lists together to six services or fewer, so that all of them can be ch
 
 `/checks` answers "Not found" until this is done:
 
-1. Turn on Cloudflare Zero Trust and connect the service you sign in with.
+1. Turn on Cloudflare Zero Trust and add the service you sign in with, such as Microsoft Entra ID or Google, under Integrations > Identity providers.
 2. Add a self-hosted Access application for `status.example.com/checks` with one rule that allows only your email address.
-3. Set three secrets with `npx wrangler secret put`: `ACCESS_TEAM` is your team name, `ACCESS_AUD` is the audience tag of the application, and `ACCESS_EMAIL` is your email address.
+3. Set three secrets with `npx wrangler secret put`: `ACCESS_TEAM` is your team name without `.cloudflareaccess.com`, `ACCESS_AUD` is the audience tag of the application, and `ACCESS_EMAIL` is your email address.
 
-The Worker also checks every sign-in itself. Without a valid one, `/checks` answers "Not found".
+The Worker also checks every sign-in itself.
+
+## Get a message before a free amount is used up
+
+The checker can also read, every ten minutes, how much of the free amounts for R2, Workers and D1 your Cloudflare account has used. You get a message at 50% and at 80%, and `/checks` shows every amount. It only warns you and stops nothing. The checker uses the same free amounts, so once they are used up it can stop too, until midnight UTC.
+
+Set two secrets with `npx wrangler secret put`: `USAGE_ACCOUNT` is your account ID, and `USAGE_TOKEN` is an API token with only the permission Account Analytics: Read. A third one, `USAGE_NOTE`, is optional: its text is added to the message at 80% for R2, for example what you want to pause then.
 
 ## Licence
 

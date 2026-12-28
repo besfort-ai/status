@@ -1,5 +1,6 @@
 import { address, type Service } from './config.ts';
 import type { Outage } from './store.ts';
+import { isUsage, usageLine } from './usage.ts';
 import { duration, time } from './words.ts';
 
 export interface AlarmEnv {
@@ -7,15 +8,17 @@ export interface AlarmEnv {
   TELEGRAM_CHAT?: string;
 }
 
-/** One line for each outage: down, back, or both when it was over before the message went out. */
+/** One line for each outage or used free amount. */
 export function message(outages: Outage[], services: Service[]): string {
-  const lines = outages.map(({ service, started, ended, reason }) => {
+  const lines = outages.map((outage) => {
+    if (isUsage(outage)) return usageLine(outage);
+    const { service, started, ended, reason } = outage;
     const name = services.find(({ id }) => id === service)?.name ?? service;
     return ended === null
       ? `🔴 ${name}: down since ${time(started)}. ${reason}.`
       : `🟢 ${name}: back after ${duration(ended - started)}.`;
   });
-  return [...lines, address].join('\n');
+  return [...new Set(lines), `${address}${outages.some(isUsage) ? '/checks' : ''}`].join('\n');
 }
 
 /** Says whether Telegram accepted the message. */

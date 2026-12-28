@@ -1,5 +1,6 @@
-# Every merge to main puts the code and the page live. A new schedule or a change in schema.sql is
-# applied by hand.
+# Every merge to main puts the code and the page live. An update that Dependabot merges by itself goes
+# live with the next merge, or with a run by hand. A new schedule or a change in schema.sql is applied
+# by hand.
 name: deploy
 
 on:

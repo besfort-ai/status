@@ -5,9 +5,10 @@ import { checksPage } from './checks.ts';
 import { address, maintenance, services, type Service } from './config.ts';
 import { page } from './page.ts';
 import { acceptedSince, cleanUp, mark, markTold, messages, note, read, save, untold, type Kind } from './store.ts';
+import { alarms, usage, type UsageEnv } from './usage.ts';
 import { monday, summary } from './week.ts';
 
-export interface Env extends AlarmEnv, AccessEnv {
+export interface Env extends AlarmEnv, AccessEnv, UsageEnv {
   DB: D1Database;
   /** Services that are checked but not on the public page, as a JSON list in the form of src/config.ts. */
   MORE_SERVICES?: string;
@@ -60,6 +61,13 @@ async function tell(env: Env, kind: Kind, text: string, now: number): Promise<bo
   return accepted;
 }
 
+/** Warns before a free amount at Cloudflare is used up. Without USAGE_TOKEN nothing is read. */
+async function watchUsage(env: Env, now: number): Promise<void> {
+  if (!env.USAGE_TOKEN) return;
+  const items = (await usage(env, now)) ?? (await usage(env, now));
+  await env.DB.batch(alarms(items, env.USAGE_NOTE).map(([id, text]) => mark(env.DB, id, text, now)));
+}
+
 /** One round: check everything, write it down, then tell about what changed. */
 export async function run(env: Env, now: number, pause?: number): Promise<void> {
   const { all, broken } = watched(env);
@@ -68,8 +76,9 @@ export async function run(env: Env, now: number, pause?: number): Promise<void> 
     ...due.map(async (service) => save(env.DB, service.id, await check(service, pause), now)),
     // A list that can't be read is reported like an outage, with one message now and one when it is right again.
     mark(env.DB, 'MORE_SERVICES', broken ? 'The list is not valid, so its services are not checked' : '', now).run(),
+    ...(now % 600 < 120 ? [watchUsage(env, now)] : []),
   ]);
-  for (const result of saved) if (result.status === 'rejected') console.error('Check not written down', result.reason);
+  for (const result of saved) if (result.status === 'rejected') console.error('Not written down', result.reason);
 
   // What Telegram doesn't accept stays open and goes out with the next round.
   const news = await untold(env.DB);
@@ -77,7 +86,7 @@ export async function run(env: Env, now: number, pause?: number): Promise<void> 
 
   const start = monday(now);
   if (start !== undefined && !(await acceptedSince(env.DB, 'week', start))) {
-    await tell(env, 'week', summary(await read(env.DB, now), all, broken, now), now);
+    await tell(env, 'week', summary(await read(env.DB, now), all, broken, now, env.USAGE_TOKEN ? { items: await usage(env, now) } : undefined), now);
   }
 
   if (now % 86400 < 120) await cleanUp(env.DB, now);
@@ -96,10 +105,10 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
   }
 
   const { all, broken } = watched(env);
-  const [history, sent] = await Promise.all([read(env.DB, now), messages(env.DB, 10)]);
+  const [history, sent, items] = await Promise.all([read(env.DB, now), messages(env.DB, 10), env.USAGE_TOKEN ? usage(env, now) : undefined]);
   const zone = (request.cf?.timezone as string | undefined) ?? 'UTC';
   return new Response(checksPage({
-    history, messages: sent, services: all, broken, now, zone,
+    history, messages: sent, usage: env.USAGE_TOKEN ? { items } : undefined, services: all, broken, now, zone,
     shown: services.map(({ id }) => id),
     working: all.map(({ id }) => id).filter((id) => planned(id, now)),
   }), { headers: PRIVATE });
@@ -124,6 +133,7 @@ export default {
       response = new Response(page(await read(env.DB, now), now), { headers: PUBLIC });
       ctx.waitUntil(caches.default.put(key, response.clone()));
     }
-    return response;
+    // The cache can hand back a longer cache-control, and then a browser would keep the page for hours.
+    return new Response(response.body, { headers: PUBLIC });
   },
 } satisfies ExportedHandler<Env>;
