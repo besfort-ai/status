@@ -1,6 +1,7 @@
 import type { Service } from './config.ts';
 import { bars, escape, layout, pill, recent, STALE, stateOf, sum, uptime, type State, type Tone } from './layout.ts';
 import type { History, Kind, Message, Outage, Slot } from './store.ts';
+import { amount, isUsage, percentUsed, share, type Usage } from './usage.ts';
 import { duration, timeIn } from './words.ts';
 
 const KINDS: Record<Kind, string> = { alarm: 'Alarm', week: 'Weekly summary', test: 'Test' };
@@ -11,9 +12,11 @@ const response = (slots: Slot[]) => {
 };
 
 /** The page behind the sign-in: every check with its technical details, and what went to the phone. */
-export function checksPage({ history, messages, services, shown, working, broken, now, zone }: {
+export function checksPage({ history, messages, usage, services, shown, working, broken, now, zone }: {
   history: History;
   messages: Message[];
+  /** How much of the free amounts is used. Left out when nobody asked for it, empty when it can't be read. */
+  usage?: { items: Usage[] | undefined } | undefined;
   services: Service[];
   /** Ids of the services on the public page. */
   shown: string[];
@@ -61,7 +64,7 @@ export function checksPage({ history, messages, services, shown, working, broken
     : broken ? ['bad', 'Some checks can’t be read']
     : unknown.length ? ['wait', `No current data for ${unknown.length} of ${rows.length}`]
     : paused.length ? ['wait', `Planned maintenance for ${paused.length} of ${rows.length}`]
-    : ['good', rows.length === 1 ? 'The check works' : `All ${rows.length} checks work`];
+    : ['good', rows.length === 1 ? 'The check works' : rows.length === 2 ? 'Both checks work' : `All ${rows.length} checks work`];
 
   const outage = ({ service, started, ended, reason, told_down, told_up }: Outage) => {
     const name = services.find(({ id }) => id === service)?.name ?? service;
@@ -70,6 +73,13 @@ export function checksPage({ history, messages, services, shown, working, broken
   };
   const message = ({ sent, kind, text, accepted }: Message) =>
     `<li><strong>${KINDS[kind]}</strong> <span>${time(sent)}</span> <span class="state ${accepted ? 'up' : 'down'}">${accepted ? 'Accepted' : 'Not accepted'}</span><p>${escape(text)}</p></li>`;
+
+  const outages = history.outages.filter((item) => !isUsage(item));
+  const amounts = usage && `<section>
+      <h2>Free amounts at Cloudflare</h2>
+      ${!usage.items ? '<p class="quiet">Can’t be read. Look at USAGE_TOKEN.</p>' : `<p class="quiet">You get a message at 50% and at 80%. Above the free amount, R2 costs money. On the free plan, Workers and D1 stop until midnight UTC instead.</p>
+      <ul class="amounts">${usage.items.map((item) => `<li class="head"><span>${item.name}<br><strong>${amount(item)}</strong></span><span class="state ${share(item) >= 80 ? 'down' : share(item) >= 50 ? 'work' : 'up'}">${escape(percentUsed(item))}</span></li>`).join('')}</ul>`}
+    </section>`;
 
   return layout({
     title: `${heading} · Besfort checks`,
@@ -85,7 +95,8 @@ export function checksPage({ history, messages, services, shown, working, broken
       <p class="quiet">Accepted means that Telegram took the message. A summary comes every Monday. If it is missing, look here.</p>
       ${messages.length ? `<ul class="notes">${messages.map(message).join('')}</ul>` : ''}
     </section>
-    <section><h2>Outages in the last 90 days</h2>${history.outages.length ? `<ul class="notes">${history.outages.map(outage).join('')}</ul>` : '<p class="quiet">None.</p>'}</section>`,
+    ${amounts ?? ''}
+    <section><h2>Outages in the last 90 days</h2>${outages.length ? `<ul class="notes">${outages.map(outage).join('')}</ul>` : '<p class="quiet">None.</p>'}</section>`,
     footer: '<a href="/">Public page</a>',
   });
 }

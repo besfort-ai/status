@@ -1,5 +1,6 @@
 import { address, maintenance, type Service } from './config.ts';
 import { DAY, type History } from './store.ts';
+import { amount, percentUsed, share, type Usage } from './usage.ts';
 import { day, duration } from './words.ts';
 
 /** One round every two minutes, as in wrangler.jsonc. */
@@ -19,7 +20,7 @@ const paused = (id: string, from: number, to: number) =>
     total + Math.max(0, Math.min(to, Date.parse(item.to) / 1000) - Math.max(from, Date.parse(item.from) / 1000)), 0);
 
 /** What the checks saw in the last seven days, or since the first check when that is less. */
-export function summary({ days, outages }: History, services: Service[], broken: boolean, now: number): string {
+export function summary({ days, outages }: History, services: Service[], broken: boolean, now: number, usage?: { items: Usage[] | undefined }): string {
   const today = now - (now % DAY);
   const from = now - 7 * DAY;
   const lines = broken ? ['MORE_SERVICES is not a valid list, so its services are not checked.'] : [];
@@ -51,10 +52,14 @@ export function summary({ days, outages }: History, services: Service[], broken:
     }
   }
 
+  const most = usage?.items?.reduce((a, b) => (share(b) > share(a) ? b : a));
+  if (usage && !most) lines.push('The free amounts at Cloudflare can’t be read.');
+
   const span = start > from - DAY ? `Since ${day(start)}` : 'Last 7 days';
   const all = services.length === 1 ? 'the check' : `all ${services.length} checks`;
   return [
     ...(lines.length ? [`🟠 ${span}:`, ...lines] : [`🟢 ${span}: ${all} ran, nothing was down.`]),
+    ...(most ? [`Free amounts at Cloudflare: ${most.name} is highest, ${percentUsed(most)} (${amount(most)}).`] : []),
     `${address}/checks`,
   ].join('\n');
 }

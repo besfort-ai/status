@@ -21,6 +21,8 @@ let sent: string[];
 let phone: boolean;
 let key: CryptoKey;
 let certs: object;
+/** What Cloudflare says about the free amounts, or an error. */
+let used: { storage?: number; writes?: number; reads?: number; requests?: number } | undefined;
 
 before(async () => {
   const pair = await generateKeyPair('RS256');
@@ -41,6 +43,7 @@ beforeEach(() => {
   requests = [];
   sent = [];
   phone = true;
+  used = {};
   maintenance.length = 0;
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     if (url.startsWith('https://api.telegram.org/')) {
@@ -49,6 +52,16 @@ beforeEach(() => {
       return new Response('{}');
     }
     if (String(url) === 'https://team.cloudflareaccess.com/cdn-cgi/access/certs') return Response.json(certs);
+    if (String(url) === 'https://api.cloudflare.com/client/v4/graphql') {
+      if (!used) return Response.json({ data: null, errors: [{ message: 'no access' }] });
+      const { storage = 0, writes = 0, reads = 0, requests: calls = 0 } = used;
+      return Response.json({ data: { viewer: { accounts: [{
+        storage: [{ max: { payloadSize: storage, metadataSize: 0 } }],
+        operations: Object.entries({ PutObject: writes, GetObject: reads, DeleteObject: 9e9 }).map(([actionType, count]) => ({ sum: { requests: count }, dimensions: { actionType } })),
+        workers: calls ? [{ sum: { requests: calls } }] : [],
+        database: [],
+      }] } } });
+    }
     requests.push(url);
     return answers[url]!();
   }) as typeof fetch;
@@ -349,4 +362,61 @@ test('the checks page does not call maintenance a stopped checker', async () => 
   maintenance.push({ from: new Date(now - 3_600_000).toISOString(), to: new Date(now + 3_600_000).toISOString(), services: ['website'], text: 'Moving' });
   await run(env, Math.floor(now / 1000) - 7200, 0);
   assert.match(await (await visit('/checks', { jwt: await token() })).text(), /<h1>Planned maintenance<\/h1>/);
+});
+
+test('a free amount that is half used raises one alarm, and another one at 80%', async () => {
+  env.USAGE_TOKEN = 'token';
+  used = { storage: 4.9e9, writes: 499_999, reads: 4_999_999, requests: 49_999 };
+  await round(0);
+  assert.deepEqual(sent, []);
+
+  used = { storage: 5.2e9, writes: 10 };
+  await round(2);
+  assert.deepEqual(sent, [], 'read every ten minutes only');
+  await round(10);
+  await round(20);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!, /^🟠 R2 storage: 52% of the free amount used, 5\.2 GB of 10 GB\. More than that costs money\.\nhttps:.*\/checks$/);
+
+  env.USAGE_NOTE = 'Uploads pause now.';
+  used = { storage: 8.1e9 };
+  await round(30);
+  assert.match(sent[1]!, /R2 storage: 81%.*costs money\. Uploads pause now\.\n/);
+  used = { storage: 1e9 };
+  await round(40);
+  assert.match(sent[2]!, /back under 50% of the free amount\.\n.*back under 80%/);
+  assert.equal(sent.length, 3);
+  assert.equal(page(await read(env.DB, START), START).includes('R2'), false);
+});
+
+test('free amounts that can not be read raise one alarm', async () => {
+  env.USAGE_TOKEN = 'token';
+  used = undefined;
+  await round(0);
+  await round(10);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!, /can’t be read, so nothing warns you/);
+  used = {};
+  await round(20);
+  assert.match(sent[1]!, /can be read again/);
+});
+
+test('the checks page and the summary show the free amounts', async () => {
+  assert.equal((await (await visit('/checks', { jwt: await token() })).text()).includes('Free amounts'), false);
+  env.USAGE_TOKEN = 'token';
+  used = { storage: 170e6, writes: 636 };
+  assert.match(await (await visit('/checks', { jwt: await token() })).text(), /R2 storage<br><strong>0\.17 GB of 10 GB<\/strong><\/span><span class="state up">1%/);
+  await run(env, MONDAY, 0);
+  assert.match(sent[0]!, /R2 storage is highest, 1% \(0\.17 GB of 10 GB\)/);
+  used = undefined;
+  assert.match(await (await visit('/checks', { jwt: await token() })).text(), /Look at USAGE_TOKEN/);
+});
+
+test('a browser never keeps the public page for longer than a minute', async () => {
+  const cached = { match: async () => new Response('page', { headers: { 'cache-control': 'public, max-age=14400' } }) };
+  Object.assign(globalThis, { caches: { default: cached } });
+  const response = await visit('/');
+  assert.equal(response.headers.get('cache-control'), 'public, max-age=60');
+  assert.match(response.headers.get('content-security-policy')!, /default-src 'none'/);
+  assert.equal(await response.text(), 'page');
 });
