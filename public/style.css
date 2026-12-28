@@ -39,6 +39,8 @@ body {
 .intro { padding: 24px; border-radius: 20px; background: var(--lime); }
 .intro.wait { background: var(--amber); }
 .intro.bad { background: var(--red); color: #fff; }
+.intro.old { background: #e6e6df; }
+.intro a { color: inherit; font-weight: 600; text-underline-offset: 4px; }
 .logo { display: block; width: 48px; margin-bottom: 40px; overflow: visible; }
 h1 { font: 600 clamp(2.25rem, 9vw, 4.75rem) / 1.02 var(--display); letter-spacing: -.04em; text-wrap: balance; }
 .intro p { margin-top: 14px; font-size: 1.125rem; }
@@ -74,8 +76,11 @@ th, td { padding: 4px 8px 4px 0; text-align: left; font-size: 0.9375rem; font-we
 th { color: var(--mute); font-size: 0.875rem; font-weight: 400; }
 button { padding: 10px 20px; border: 0; border-radius: 10px; background: var(--ink); color: #fff; font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }
 button:hover { background: #2c2c28; }
+button[aria-disabled] { background: var(--mute); cursor: default; }
 
 section { padding: 28px 0; }
+.old > .services, .old > section { opacity: .6; }
+#test:not(:empty) { margin-top: 8px; font-weight: 600; }
 section + .services { border-top: 1px solid var(--line); }
 .notes li { margin-top: 16px; }
 .notes span:not(.state), .notes p, .quiet { color: var(--mute); }

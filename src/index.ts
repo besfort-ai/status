@@ -13,6 +13,7 @@ export interface Env extends AlarmEnv, AccessEnv, UsageEnv {
   DB: D1Database;
   /** Services that are checked but not on the public page, as a JSON list in the form of src/config.ts. */
   MORE_SERVICES?: string;
+  VERSION?: WorkerVersionMetadata;
 }
 
 const HEADERS = {
@@ -24,8 +25,10 @@ const HEADERS = {
 const policy = (forms: string) =>
   `default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action ${forms}; frame-ancestors 'none'`;
 const PUBLIC = { ...HEADERS, 'cache-control': 'public, max-age=60', 'content-security-policy': policy("'none'") };
-const PRIVATE = { ...HEADERS, 'cache-control': 'private, no-store', 'content-security-policy': policy("'self'") };
-const WITH_SCRIPT = { ...PRIVATE, 'content-security-policy': `${policy("'self'")}; script-src 'self'; connect-src 'self'` };
+const PRIVATE = {
+  ...HEADERS, 'cache-control': 'private, no-store',
+  'content-security-policy': `${policy("'self'")}; script-src 'self'; connect-src 'self'`,
+};
 
 const FAILED = { ...PUBLIC, 'cache-control': 'no-store', 'retry-after': '120' };
 
@@ -132,7 +135,8 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
   if (url.pathname === '/checks/test') {
     // Only the button on our own page counts, not a form on another website.
     if (request.method !== 'POST' || request.headers.get('origin') !== url.origin) return new Response(null, { status: 403 });
-    await tell(env, 'test', '🔔 Test. Alarms reach this phone.', now);
+    const accepted = await tell(env, 'test', '🔔 Test. Alarms reach this phone.', now);
+    if (request.headers.get('accept') === 'application/json') return Response.json({ accepted }, { headers: { 'cache-control': 'no-store' } });
     return new Response(null, { status: 303, headers: { location: '/checks', 'cache-control': 'no-store' } });
   }
 
@@ -156,7 +160,9 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
     return Response.json(results(found), { headers: { ...PRIVATE, 'content-type': 'application/json' } });
   }
   const zone = (request.cf?.timezone as string | undefined) ?? 'UTC';
-  return new Response(checksPage({ ...found, all: url.searchParams.get('messages') === 'all', zone, script }), { headers: script ? WITH_SCRIPT : PRIVATE });
+  return new Response(checksPage({
+    ...found, all: url.searchParams.get('messages') === 'all', zone, version: env.VERSION?.id ?? '', ...(script && { data: results(found) }),
+  }), { headers: PRIVATE });
 }
 
 /** The addresses behind the sign-in. */
