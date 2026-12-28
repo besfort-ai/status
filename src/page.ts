@@ -52,7 +52,7 @@ export function page(history: History, now: number): string {
   <meta property="og:title" content="Besfort status">
   <meta property="og:description" content="Shows whether the Besfort website works, and its outages in the last 90 days.">
   <meta property="og:url" content="${address}/">
-  <meta property="og:image" content="${address}/preview.png">
+  <meta property="og:image" content="${address}/preview-2.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Besfort status: shows whether the Besfort website works.">
