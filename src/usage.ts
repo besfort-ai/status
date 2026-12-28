@@ -18,7 +18,7 @@ export interface Usage {
 const STEPS = [50, 80];
 /** Alarms about free amounts are kept beside the outages, under ids that start with this. */
 const PREFIX = 'usage/';
-const UNREAD = `${PREFIX}unread`;
+export const UNREAD = `${PREFIX}unread`;
 
 const MONTH = 31 * 86400;
 
@@ -47,8 +47,14 @@ interface Answer {
   }[] } } | null;
 }
 
-/** How much of Cloudflare's free amounts is used, or undefined when that can't be read. */
-export async function usage({ USAGE_TOKEN, USAGE_ACCOUNT }: UsageEnv, now: number): Promise<Usage[] | undefined> {
+/**
+ * How much of Cloudflare's free amounts is used, or undefined when that can't be read.
+ * Cloudflare can answer without the R2 numbers and then gives that same answer for the whole minute,
+ * so the second try leaves out the last minute.
+ */
+export const usage = async (env: UsageEnv, now: number) => (await ask(env, now)) ?? ask(env, now, now - 60);
+
+async function ask({ USAGE_TOKEN, USAGE_ACCOUNT }: UsageEnv, now: number, end = now): Promise<Usage[] | undefined> {
   const iso = (at: number) => new Date(at * 1000).toISOString();
   const midnight = now - (now % 86400);
   try {
@@ -56,7 +62,7 @@ export async function usage({ USAGE_TOKEN, USAGE_ACCOUNT }: UsageEnv, now: numbe
       method: 'POST',
       headers: { authorization: `Bearer ${USAGE_TOKEN}`, 'content-type': 'application/json' },
       body: JSON.stringify({ query: QUERY, variables: {
-        account: USAGE_ACCOUNT, month: iso(now - MONTH), recent: iso(now - 86400), midnight: iso(midnight), today: iso(midnight).slice(0, 10), now: iso(now),
+        account: USAGE_ACCOUNT, month: iso(end - MONTH), recent: iso(end - 86400), midnight: iso(midnight), today: iso(midnight).slice(0, 10), now: iso(end),
       } }),
       signal: AbortSignal.timeout(10_000),
     });
@@ -92,7 +98,7 @@ export const amount = ({ used, free, bytes }: Usage) => `${show(used, bytes)} of
 
 /** The id of each possible alarm, with its text when it is due and '' when it is not. */
 export function alarms(items: Usage[] | undefined): [id: string, text: string][] {
-  if (!items) return [[UNREAD, 'Free amounts at Cloudflare: can’t be read, so nothing warns you before they are used up. Check USAGE_TOKEN and USAGE_ACCOUNT.']];
+  if (!items) return [[UNREAD, 'Free amounts at Cloudflare: can’t be read for an hour now, so you get no warning before a free amount is used up. All other checks go on. You get a message when it works again. If none comes within a day, the Cloudflare token or account ID needs a look.']];
   return [
     [UNREAD, ''],
     ...items.flatMap((item) => STEPS.map((step): [string, string] => [

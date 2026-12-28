@@ -22,7 +22,7 @@ let phone: boolean;
 let key: CryptoKey;
 let certs: object;
 /** What Cloudflare says about the free amounts, or an error. */
-let used: { storage?: number; writes?: number; reads?: number; requests?: number; gap?: boolean } | undefined;
+let used: { storage?: number; writes?: number; reads?: number; requests?: number; gap?: boolean; stuck?: string } | undefined;
 
 before(async () => {
   const pair = await generateKeyPair('RS256');
@@ -55,9 +55,10 @@ beforeEach(() => {
     if (String(url) === 'https://team.cloudflareaccess.com/cdn-cgi/access/certs') return Response.json(certs);
     if (String(url) === 'https://api.cloudflare.com/client/v4/graphql') {
       if (!used) return Response.json({ data: null, errors: [{ message: 'no access' }] });
-      const { storage = 0, writes = 0, reads = 0, requests: calls = 0, gap } = used;
+      const { storage = 0, writes = 0, reads = 0, requests: calls = 0, gap, stuck } = used;
+      const { now } = JSON.parse(String(init?.body)).variables;
       return Response.json({ data: { viewer: { accounts: [{
-        storage: [{ max: { payloadSize: storage, metadataSize: 0 } }],
+        storage: stuck && now.startsWith(stuck) ? [] : [{ max: { payloadSize: storage, metadataSize: 0 } }],
         operations: gap ? [] : Object.entries({ PutObject: writes, GetObject: reads, DeleteObject: 9e9 }).map(([actionType, count]) => ({ sum: { requests: count }, dimensions: { actionType } })),
         workers: calls ? [{ sum: { requests: calls } }] : [],
         database: [],
@@ -389,22 +390,40 @@ test('a free amount that is half used raises one alarm, and another one at 80%',
   assert.equal(page(await read(env.DB, START), START).includes('R2'), false);
 });
 
-test('free amounts that can not be read raise one alarm', async () => {
+test('free amounts that can not be read for an hour raise one alarm', async () => {
   env.USAGE_TOKEN = 'token';
   used = undefined;
-  await round(0);
-  await round(10);
+  for (let minute = 0; minute < 60; minute += 10) await round(minute);
+  assert.deepEqual(sent, []);
+  await round(60);
+  await round(70);
   assert.equal(sent.length, 1);
-  assert.match(sent[0]!, /can’t be read, so nothing warns you/);
+  assert.match(sent[0]!, /can’t be read for an hour now/);
   used = {};
-  await round(20);
+  await round(80);
   assert.match(sent[1]!, /can be read again/);
+});
+
+test('free amounts that can not be read for less than an hour are no message', async () => {
+  env.USAGE_TOKEN = 'token';
+  used = undefined;
+  for (let minute = 0; minute < 60; minute += 10) await round(minute);
+  used = {};
+  for (let minute = 60; minute <= 180; minute += 10) await round(minute);
+  assert.deepEqual(sent, []);
+});
+
+test('when R2 numbers are missing for one minute, the second try reads them', async () => {
+  env.USAGE_TOKEN = 'token';
+  used = { storage: 5.2e9, stuck: new Date(START * 1000).toISOString().slice(0, 16) };
+  await round(0);
+  assert.match(sent[0]!, /R2 storage: 52%/);
 });
 
 test('missing R2 numbers count as not read, not as zero', async () => {
   env.USAGE_TOKEN = 'token';
   used = { gap: true };
-  await round(0);
+  for (let minute = 0; minute <= 60; minute += 10) await round(minute);
   assert.equal(sent.length, 1);
   assert.match(sent[0]!, /can’t be read/);
 });
@@ -417,7 +436,7 @@ test('the checks page and the summary show the free amounts', async () => {
   await run(env, MONDAY, 0);
   assert.match(sent[0]!, /R2 storage is highest, 1% \(0\.17 GB of 10 GB\)/);
   used = undefined;
-  assert.match(await (await visit('/checks', { jwt: await token() })).text(), /Check USAGE_TOKEN/);
+  assert.match(await (await visit('/checks', { jwt: await token() })).text(), /Can’t be read right now/);
 });
 
 test('a browser never keeps the public page for longer than a minute', async () => {

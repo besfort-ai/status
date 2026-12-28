@@ -77,7 +77,7 @@ export function checksPage({ history, messages, usage, services, shown, working,
   const outages = history.outages.filter((item) => !isUsage(item));
   const amounts = usage && `<section>
       <h2>Free amounts at Cloudflare</h2>
-      ${!usage.items ? '<p class="quiet">Can’t be read. Check USAGE_TOKEN and USAGE_ACCOUNT.</p>' : `<p class="quiet">You get a message at 50% and at 80%.</p>
+      ${!usage.items ? '<p class="quiet">Can’t be read right now. A message goes to your phone once this has lasted an hour.</p>' : `<p class="quiet">You get a message at 50% and at 80%.</p>
       <ul class="amounts" role="list">${usage.items.map((item) => `<li class="head"><span>${item.name}<br><strong>${amount(item)}</strong></span><span class="state ${share(item) >= 80 ? 'down' : share(item) >= 50 ? 'work' : 'up'}">${escape(percentUsed(item))}</span></li>`).join('')}</ul>`}
     </section>`;
 

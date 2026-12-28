@@ -1,4 +1,5 @@
 import type { Result } from './check.ts';
+import { UNREAD } from './usage.ts';
 
 export const HOUR = 3600;
 export const DAY = 86400;
@@ -71,11 +72,15 @@ export async function save(db: D1Database, id: string, result: Result, now: numb
   ]);
 }
 
-/** Outages whose start or end nobody has been told about, as many as fit into one message. */
-export async function untold(db: D1Database): Promise<Outage[]> {
+/**
+ * Outages whose start or end nobody has been told about, as many as fit into one message.
+ * Free amounts that can't be read are told only after an hour, because that often ends by itself.
+ */
+export async function untold(db: D1Database, now: number): Promise<Outage[]> {
   const { results } = await db
-    .prepare('SELECT * FROM outages WHERE told_down = 0 OR (ended IS NOT NULL AND told_up = 0) ORDER BY started LIMIT 30')
-    .all<Outage>();
+    .prepare(`SELECT * FROM outages WHERE (told_down = 0 OR (ended IS NOT NULL AND told_up = 0))
+      AND NOT (service = ?1 AND told_down = 0 AND (ended IS NOT NULL OR started > ?2)) ORDER BY started LIMIT 30`)
+    .bind(UNREAD, now - HOUR).all<Outage>();
   return results;
 }
 
