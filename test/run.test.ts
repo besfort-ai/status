@@ -67,12 +67,12 @@ beforeEach(() => {
   }) as typeof fetch;
 });
 
-test('says nothing while everything works', async () => {
+test('says nothing while all is operational', async () => {
   await round(0);
   await round(2);
   assert.deepEqual(sent, []);
   const html = page(await read(env.DB, START + 150), START + 150);
-  assert.match(html, /<h1>Website works<\/h1>/);
+  assert.match(html, /<h1>All systems operational<\/h1>/);
   assert.match(html, /100%/);
 });
 
@@ -96,7 +96,7 @@ test('one message when it goes down, none while it stays down, one when it is ba
   await round(2);
   await round(4);
   assert.equal(sent.length, 1);
-  assert.match(page(await read(env.DB, START + 250), START + 250), /Website is down/);
+  assert.match(page(await read(env.DB, START + 250), START + 250), /<h1>Website outage<\/h1>/);
 
   answers[website.url] = good(website.word);
   await round(6);
@@ -120,7 +120,7 @@ test('several services go into one message', async () => {
   await round(0);
   assert.equal(sent.length, 1);
   assert.equal(sent[0]!.match(/: down since/g)!.length, services.length);
-  assert.match(page(await read(env.DB, START), START), /Everything is down/);
+  assert.match(page(await read(env.DB, START), START), /<h1>Major outage<\/h1>/);
 });
 
 test('an alarm that did not go out is sent with the next round', async () => {
@@ -149,13 +149,13 @@ test('planned maintenance raises no alarm and does not count', async () => {
 
 test('old checks do not look current', async () => {
   await round(0);
-  assert.match(page(await read(env.DB, START + 3600), START + 3600), /No current data/);
+  assert.match(page(await read(env.DB, START + 3600), START + 3600), /No recent checks/);
 });
 
 test('one service without data does not hide the others', async () => {
   await round(0);
   services.push(shop);
-  assert.match(page(await read(env.DB, START), START), /No current data for one service/);
+  assert.match(page(await read(env.DB, START), START), /No recent checks for one service/);
 });
 
 test('uptime is rounded down to two digits', () => {
@@ -188,7 +188,7 @@ test('a service in MORE_SERVICES raises an alarm and stays off the page', async 
   assert.equal(sent.length, 1);
   assert.match(sent[0]!, /Shop: down since/);
   const html = page(await read(env.DB, START), START);
-  assert.match(html, /<h1>Website works<\/h1>/);
+  assert.match(html, /<h1>All systems operational<\/h1>/);
   assert.equal(/shop|shelves/i.test(html), false);
 });
 
@@ -252,7 +252,7 @@ test('the checks page shows hidden checks, reasons and alarms, and is never stor
   const response = await visit('/checks', { jwt: await token() });
   assert.equal(response.headers.get('cache-control'), 'private, no-store');
   const html = await response.text();
-  for (const shown of ['Shop is down', 'Answered with error 503', 'Only on this page', 'On the public page', 'Alarm accepted', 'shop.example.com']) {
+  for (const shown of ['Shop outage', 'Answered with error 503', 'Only on this page', 'On the public page', 'Alarm accepted', 'shop.example.com']) {
     assert.ok(html.includes(shown), shown);
   }
 });
@@ -261,8 +261,8 @@ test('the checks page says when the checker has stopped', async () => {
   await run(env, Math.floor(Date.now() / 1000) - 3600, 0);
   const html = await (await visit('/checks', { jwt: await token() })).text();
   assert.match(html, /<h1>The checker has stopped<\/h1>/);
-  assert.match(html, /No current data/);
-  assert.equal(html.includes('>Works<'), false);
+  assert.match(html, /No recent checks/);
+  assert.equal(html.includes('>Operational<'), false);
 });
 
 test('the checks page says when MORE_SERVICES is broken', async () => {

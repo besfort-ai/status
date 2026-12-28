@@ -60,11 +60,11 @@ export function checksPage({ history, messages, usage, services, shown, working,
     !checked ? ['wait', 'No check has run yet']
     : paused.length === rows.length ? ['wait', 'Planned maintenance']
     : checked < now - STALE ? ['bad', 'The checker has stopped']
-    : down.length ? ['bad', down.length === 1 ? `${escape(down[0]!.name)} is down` : `${down.length} of ${rows.length} are down`]
+    : down.length ? ['bad', down.length === 1 ? `${escape(down[0]!.name)} outage` : down.length === rows.length ? 'Major outage' : `Partial outage, ${down.length} of ${rows.length}`]
     : broken ? ['bad', 'Some checks can’t be read']
-    : unknown.length ? ['wait', `No current data for ${unknown.length} of ${rows.length}`]
+    : unknown.length ? ['wait', `No recent checks for ${unknown.length} of ${rows.length}`]
     : paused.length ? ['wait', `Planned maintenance for ${paused.length} of ${rows.length}`]
-    : ['good', rows.length === 1 ? 'The check works' : rows.length === 2 ? 'Both checks work' : `All ${rows.length} checks work`];
+    : ['good', 'All systems operational'];
 
   const outage = ({ service, started, ended, reason, told_down, told_up }: Outage) => {
     const name = services.find(({ id }) => id === service)?.name ?? service;

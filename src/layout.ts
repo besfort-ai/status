@@ -8,7 +8,7 @@ export const STALE = 10 * 60;
 export type State = 'up' | 'down' | 'work' | 'unknown';
 export type Tone = 'good' | 'wait' | 'bad';
 
-const LABELS: Record<State, string> = { work: 'Planned maintenance', unknown: 'No current data', up: 'Works', down: 'Down' };
+const LABELS: Record<State, string> = { work: 'Maintenance', unknown: 'No recent checks', up: 'Operational', down: 'Outage' };
 
 export const escape = (text: string) =>
   text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);

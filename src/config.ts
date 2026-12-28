@@ -21,7 +21,7 @@ export interface Maintenance {
 export const name = 'Besfort';
 export const address = 'https://status.besfort.ai';
 /** For search engines and shared links. */
-export const description = 'Shows whether the Besfort website works, and its outages in the last 90 days.';
+export const description = 'Live status of Besfort, and past outages.';
 /** At the bottom of the public page. */
 export const links = { 'besfort.ai': 'https://besfort.ai', Privacy: 'https://besfort.ai/privacy' };
 
