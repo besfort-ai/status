@@ -1,9 +1,16 @@
-const format = new Intl.DateTimeFormat('en-GB', {
-  day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC',
-});
 const dayFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
-export const time = (seconds: number) => `${format.format(seconds * 1000)} UTC`;
+const format = (timeZone: string) => new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone,
+});
+const utc = format('UTC');
+
+export const time = (seconds: number) => `${utc.format(seconds * 1000)} UTC`;
+/** The time in one time zone, without its name. */
+export function timeIn(timeZone: string): (seconds: number) => string {
+  const local = format(timeZone);
+  return (seconds) => local.format(seconds * 1000);
+}
 export const day = (seconds: number) => dayFormat.format(seconds * 1000);
 
 export function duration(seconds: number): string {

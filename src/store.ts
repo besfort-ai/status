@@ -19,38 +19,62 @@ export interface Slot {
   at: number;
   checks: number;
   good: number;
+  /** Response times of the good checks added up, in milliseconds. */
+  ms: number;
+}
+
+export interface Last {
+  id: string;
+  checked: number;
+  up: number;
+  reason: string;
+  ms: number;
 }
 
 export interface History {
-  services: { id: string; checked: number; up: number }[];
+  services: Last[];
   hours: Slot[];
   days: Slot[];
   outages: Outage[];
 }
 
-const slot = (table: 'hours' | 'days', column: 'hour' | 'day') =>
-  `INSERT INTO ${table} (service, ${column}, checks, good) VALUES (?1, ?2, 1, ?3)
-   ON CONFLICT DO UPDATE SET checks = checks + 1, good = good + excluded.good`;
+export type Kind = 'alarm' | 'week' | 'test';
 
-/** Writes one check. A service that is down gets one open outage, which ends with the next good check. */
+export interface Message {
+  sent: number;
+  kind: Kind;
+  text: string;
+  accepted: number;
+}
+
+const slot = (table: 'hours' | 'days', column: 'hour' | 'day') =>
+  `INSERT INTO ${table} (service, ${column}, checks, good, ms) VALUES (?1, ?2, 1, ?3, ?4)
+   ON CONFLICT DO UPDATE SET checks = checks + 1, good = good + excluded.good, ms = ms + excluded.ms`;
+
+/** A service with a reason gets one open outage. Without a reason the open one ends. */
+export const mark = (db: D1Database, id: string, reason: string, now: number) =>
+  reason
+    ? db.prepare(`INSERT INTO outages (service, started, reason) SELECT ?1, ?2, ?3
+        WHERE NOT EXISTS (SELECT 1 FROM outages WHERE service = ?1 AND ended IS NULL)`).bind(id, now, reason)
+    : db.prepare('UPDATE outages SET ended = ?2 WHERE service = ?1 AND ended IS NULL').bind(id, now);
+
+/** Writes one check. */
 export async function save(db: D1Database, id: string, result: Result, now: number): Promise<void> {
   const up = result.up ? 1 : 0;
+  const ms = result.up ? result.ms : 0;
   await db.batch([
-    db.prepare('INSERT INTO services (id, checked, up) VALUES (?1, ?2, ?3) ON CONFLICT DO UPDATE SET checked = excluded.checked, up = excluded.up')
-      .bind(id, now, up),
-    db.prepare(slot('hours', 'hour')).bind(id, now - (now % HOUR), up),
-    db.prepare(slot('days', 'day')).bind(id, now - (now % DAY), up),
-    result.up
-      ? db.prepare('UPDATE outages SET ended = ?2 WHERE service = ?1 AND ended IS NULL').bind(id, now)
-      : db.prepare(`INSERT INTO outages (service, started, reason) SELECT ?1, ?2, ?3
-          WHERE NOT EXISTS (SELECT 1 FROM outages WHERE service = ?1 AND ended IS NULL)`).bind(id, now, result.reason),
+    db.prepare('INSERT OR REPLACE INTO services (id, checked, up, reason, ms) VALUES (?1, ?2, ?3, ?4, ?5)')
+      .bind(id, now, up, result.reason, result.ms),
+    db.prepare(slot('hours', 'hour')).bind(id, now - (now % HOUR), up, ms),
+    db.prepare(slot('days', 'day')).bind(id, now - (now % DAY), up, ms),
+    mark(db, id, result.reason, now),
   ]);
 }
 
-/** Outages whose start or end nobody has been told about. */
+/** Outages whose start or end nobody has been told about, as many as fit into one message. */
 export async function untold(db: D1Database): Promise<Outage[]> {
   const { results } = await db
-    .prepare('SELECT * FROM outages WHERE told_down = 0 OR (ended IS NOT NULL AND told_up = 0) ORDER BY started')
+    .prepare('SELECT * FROM outages WHERE told_down = 0 OR (ended IS NOT NULL AND told_up = 0) ORDER BY started LIMIT 30')
     .all<Outage>();
   return results;
 }
@@ -62,12 +86,33 @@ export async function markTold(db: D1Database, outages: Outage[]): Promise<void>
       .bind(outage.service, outage.started, outage.ended === null ? 0 : 1)));
 }
 
+/** Notes a message. The same one, or the same weekly summary, tried again replaces the failed try before it. */
+export async function note(db: D1Database, { sent, kind, text, accepted }: Message): Promise<void> {
+  await db.batch([
+    db.prepare("DELETE FROM messages WHERE kind = ?1 AND (text = ?2 OR kind = 'week') AND accepted = 0").bind(kind, text),
+    db.prepare('INSERT OR REPLACE INTO messages (sent, kind, text, accepted) VALUES (?1, ?2, ?3, ?4)').bind(sent, kind, text, accepted),
+  ]);
+}
+
+/** The newest messages, the last one first. */
+export async function messages(db: D1Database, count: number): Promise<Message[]> {
+  const { results } = await db.prepare('SELECT * FROM messages ORDER BY sent DESC LIMIT ?').bind(count).all<Message>();
+  return results;
+}
+
+export async function acceptedSince(db: D1Database, kind: Kind, since: number): Promise<boolean> {
+  const { results } = await db
+    .prepare('SELECT 1 FROM messages WHERE kind = ?1 AND accepted = 1 AND sent >= ?2 LIMIT 1').bind(kind, since).all();
+  return results.length > 0;
+}
+
 export async function cleanUp(db: D1Database, now: number): Promise<void> {
   const oldest = now - (now % DAY) - KEEP_DAYS * DAY;
   await db.batch([
     db.prepare('DELETE FROM hours WHERE hour < ?').bind(now - 2 * DAY),
     db.prepare('DELETE FROM days WHERE day < ?').bind(oldest),
     db.prepare('DELETE FROM outages WHERE ended < ?').bind(oldest),
+    db.prepare('DELETE FROM messages WHERE sent < ?').bind(oldest),
   ]);
 }
 
@@ -75,8 +120,8 @@ export async function read(db: D1Database, now: number): Promise<History> {
   const firstDay = now - (now % DAY) - (KEEP_DAYS - 1) * DAY;
   const [services, hours, days, outages] = await db.batch([
     db.prepare('SELECT * FROM services'),
-    db.prepare('SELECT service, hour AS at, checks, good FROM hours WHERE hour > ? ORDER BY hour').bind(now - DAY),
-    db.prepare('SELECT service, day AS at, checks, good FROM days WHERE day >= ? ORDER BY day').bind(firstDay),
+    db.prepare('SELECT service, hour AS at, checks, good, ms FROM hours WHERE hour > ? ORDER BY hour').bind(now - DAY),
+    db.prepare('SELECT service, day AS at, checks, good, ms FROM days WHERE day >= ? ORDER BY day').bind(firstDay),
     db.prepare('SELECT * FROM outages WHERE ended IS NULL OR ended >= ? ORDER BY started DESC').bind(firstDay),
   ]);
   return {

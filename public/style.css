@@ -55,14 +55,22 @@ h2 { font: 700 20px/1.2 var(--display); letter-spacing: -.01em; }
 .bad { fill: var(--red); }
 .none { fill: #e6e6df; }
 
-dl { display: grid; grid-template-columns: repeat(4, auto); gap: 12px 16px; }
-dt { color: var(--mute); font-size: 14px; }
-dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+/* Details of a check. */
+.facts { color: var(--mute); overflow-wrap: anywhere; }
+.head + .facts { margin-top: 8px; }
+.facts a { color: inherit; text-decoration-color: var(--line); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.facts a:hover { color: var(--ink); text-decoration-color: var(--lime-line); }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 4px 8px 4px 0; text-align: left; font-size: 15px; font-weight: 600; }
+th { color: var(--mute); font-size: 14px; font-weight: 400; }
+button { padding: 10px 20px; border: 0; border-radius: 99px; background: var(--ink); color: #fff; font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }
+button:hover { background: #2c2c28; }
 
 section { padding: 28px 0; }
 section + .services { border-top: 1px solid var(--line); }
 .notes li { margin-top: 16px; }
-.notes span, .notes p, .quiet { color: var(--mute); }
+.notes span:not(.state), .notes p, .quiet { color: var(--mute); }
+.notes p { white-space: pre-line; overflow-wrap: anywhere; }
 .quiet { margin-top: 8px; }
 
 footer { display: flex; gap: 24px; padding: 4px 12px 16px; font-size: 15px; }
@@ -76,5 +84,7 @@ footer a:hover { color: var(--ink); text-decoration-color: var(--lime-line); }
   .logo { width: 64px; margin-bottom: 64px; }
   main { padding-inline: 24px; }
   footer { padding-inline: 24px; }
-  dl { grid-template-columns: repeat(4, 90px); }
+  table { width: auto; }
+  th, td { min-width: 100px; padding-right: 24px; }
+  td { font-size: 17px; }
 }
