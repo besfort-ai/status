@@ -15,7 +15,7 @@ const response = (slots: Slot[]) => {
 };
 
 /** The page behind the sign-in: every check with its technical details, and what went to the phone. */
-export function checksPage({ history, messages, all, usage, services, shown, working, broken, now, zone, script }: {
+export function checksPage({ history, messages, all, usage, services, shown, working, broken, now, zone, version, data }: {
   history: History;
   messages: Message[];
   /** Show every message and not only the newest. */
@@ -31,8 +31,10 @@ export function checksPage({ history, messages, all, usage, services, shown, wor
   broken: boolean;
   now: number;
   zone: string;
-  /** Whether the page loads your own script. */
-  script: boolean;
+  /** The version of the Worker. */
+  version: string;
+  /** The results as data for your own script. The page loads that script only when this is given. */
+  data?: object;
 }): string {
   const time = timeIn(zone);
   const ago = (at: number) => `${duration(now - at)} ago`;
@@ -94,17 +96,22 @@ export function checksPage({ history, messages, all, usage, services, shown, wor
 
   return layout({
     title: `${heading} · ${owner} checks`,
-    // An open page loads again every minute, so it never shows an old state for long. It needs the address
-    // without #messages, because with it a browser only scrolls there and loads nothing.
-    head: `  <meta http-equiv="refresh" content="60; url=/checks${all ? '?messages=all' : ''}">\n  <meta name="robots" content="noindex">${script ? '\n  <script src="/checks/extra.js" defer></script>' : ''}`,
+    // public/checks.js keeps an open page up to date. Without scripts the page loads again every minute. That needs
+    // the address without #messages, because with it a browser only scrolls there and loads nothing.
+    head: `  <noscript><meta http-equiv="refresh" content="60; url=/checks${all ? '?messages=all' : ''}"></noscript>\n  <meta name="robots" content="noindex">
+  <meta name="version" content="${escape(version)}">
+  <script src="/checks.js" defer></script>${data ? `
+  <script src="/checks/extra.js" defer blocking="render"></script>
+  <script type="application/json" id="results">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>` : ''}`,
     tone,
     heading,
-    intro: `${checked ? `Last check: ${time(checked)}, ${ago(checked)}` : 'The first check runs within a few minutes.'}<br>Page from ${time(now)}, ${escape(zone)} time`,
+    intro: `${checked ? `Last check: ${time(checked)}, ${ago(checked)}` : 'The first check runs within a few minutes.'}<br>Page from <span class="from">${time(now)}</span>, ${escape(zone)} time`,
     main: `${broken ? '<section><h2>The list of further checks is not valid</h2><p class="quiet">MORE_SERVICES has to be a JSON list, and each entry needs its own <code>id</code>, a <code>name</code> and a <code>url</code>. Until then only the services on the public page are checked.</p></section>' : ''}
     <ul class="services" role="list">${rows.map(({ html }) => html).join('')}</ul>
     <section class="messages" id="messages">
       <div class="head"><h2>Messages to your phone</h2><form method="post" action="/checks/test"><button>Send a test</button></form></div>
       <p class="quiet">Accepted means that Telegram took the message. A summary comes every Monday. If none came, send a test.</p>
+      <p id="test" role="status"></p>
       ${messages.length ? `<ul class="notes" role="list">${messages.slice(0, all ? undefined : SHOWN).map(message).join('')}</ul>` : ''}
       ${more}
     </section>

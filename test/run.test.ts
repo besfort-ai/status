@@ -272,13 +272,17 @@ test('the checks page shows three messages, and all of them after Show more', as
 test('the checks page loads your own script only when there is one', async () => {
   const jwt = await token();
   const without = await visit('/checks', { jwt });
-  assert.equal((await without.text()).includes('<script'), false);
-  assert.equal(without.headers.get('content-security-policy')!.includes('script-src'), false);
+  const plain = await without.text();
+  // public/checks.js looks for these.
+  for (const needed of ['<meta name="version"', 'class="from"', 'id="messages"', 'id="test"']) assert.ok(plain.includes(needed), needed);
+  for (const only of ['extra.js', 'id="results"']) assert.equal(plain.includes(only), false, only);
   assert.equal((await visit('/checks/extra.js', { jwt })).status, 404);
 
   await env.DB.prepare("INSERT INTO extras (name, body) VALUES ('checks', ?)").bind('alert(1)').all();
   const page = await visit('/checks', { jwt });
-  assert.match(await page.text(), /<script src="\/checks\/extra\.js" defer><\/script>/);
+  const html = await page.text();
+  assert.match(html, /<script src="\/checks\.js" defer><\/script>\s*<script src="\/checks\/extra\.js" defer blocking="render"><\/script>/);
+  assert.equal(JSON.parse(/id="results">(.*?)<\/script>/.exec(html)![1]!).services[0].id, 'website');
   assert.match(page.headers.get('content-security-policy')!, /script-src 'self'; connect-src 'self'$/);
   const script = await visit('/checks/extra.js', { jwt });
   assert.equal(await script.text(), 'alert(1)');
@@ -335,7 +339,13 @@ test('the button sends a test, a form on another website does not', async () => 
   assert.equal(sent.length, 1);
   assert.match(await (await visit('/checks', { jwt })).text(), /<strong>Test<\/strong>.*Accepted/);
 
+  const inPlace = async () => (await worker.fetch(new Request('https://status.example.com/checks/test', {
+    method: 'POST', headers: { 'cf-access-jwt-assertion': jwt, origin: 'https://status.example.com', accept: 'application/json' },
+  }) as Parameters<typeof worker.fetch>[0], env, {} as ExecutionContext)).json();
+  assert.deepEqual(await inPlace(), { accepted: true });
+
   phone = false;
+  assert.deepEqual(await inPlace(), { accepted: false });
   await visit('/checks/test', { jwt, method: 'POST', origin: 'https://status.example.com' });
   assert.match(await (await visit('/checks', { jwt })).text(), /<strong>Test<\/strong>.*Not accepted/);
 });

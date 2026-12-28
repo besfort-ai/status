@@ -54,7 +54,13 @@ After a change in `src/config.ts`, run `npx wrangler deploy` again.
 
 ## Add your own script to the page with all checks
 
-`/checks` can load one script of yours. Run `npx wrangler d1 execute status --remote --file schema.sql` once if your database has no table `extras`. Then add a row to it, with `checks` as `name` and the script as `body`. The script can read the results on the page as JSON from `/checks/results.json`, behind the same sign-in. Delete the row to remove the script.
+`/checks` can load one script of yours. Run `npx wrangler d1 execute status --remote --file schema.sql` once if your database has no table `extras`. Then add a row to it, with `checks` as `name` and the script as `body`. The script can read the results on the page as JSON from `/checks/results.json`, behind the same sign-in. Delete the row to remove the script, and load the page again after each change.
+
+The page shows new results every minute. Elements that your script adds directly to `main` or `body` stay. Your script can listen for these events on `document`:
+
+- `checks:update`: the page shows new results. `detail` holds them, as in `/checks/results.json`.
+- `checks:stale`: new results can't be loaded, or the sign-in has run out.
+- `checks:test`: somebody sends a test message. `detail.state` is `sending`, then `sent` or `failed`. It is also `failed` when no answer came.
 
 ## Know before a free amount is used up
 
