@@ -17,7 +17,7 @@ async function visit({ url, word = '' }: Service): Promise<string> {
   let answer: Response;
   let content: string;
   try {
-    answer = await fetch(url, { signal, cache: 'no-store', headers: { 'user-agent': `BesfortStatus (${address})` } });
+    answer = await fetch(url, { signal, cache: 'no-store', headers: { 'user-agent': `StatusCheck (${address})` } });
     content = await answer.text();
   } catch {
     return signal.aborted ? 'Too slow to answer' : 'No answer';

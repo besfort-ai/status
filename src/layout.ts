@@ -1,7 +1,7 @@
+import { logo } from './logo.ts';
 import { DAY, KEEP_DAYS, type Last, type Slot } from './store.ts';
 import { day, percent } from './words.ts';
 
-const LOGO = '<svg class="logo" viewBox="10.25 14.25 43.5 35.5" fill="none" stroke="currentColor" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 18H40V33"/><path d="M50 46H24V31"/></svg>';
 /** Without a check for this long the pages say so instead of showing old news as current. */
 export const STALE = 10 * 60;
 
@@ -60,7 +60,7 @@ ${head}
 </head>
 <body>
   <header class="intro ${tone}">
-    ${LOGO}
+    ${logo}
     <h1>${heading}</h1>
     <p>${intro}</p>
   </header>

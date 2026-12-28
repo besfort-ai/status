@@ -1,4 +1,4 @@
-import type { Service } from './config.ts';
+import { name as owner, type Service } from './config.ts';
 import { bars, escape, layout, pill, recent, STALE, stateOf, sum, uptime, type State, type Tone } from './layout.ts';
 import type { History, Kind, Message, Outage, Slot } from './store.ts';
 import { amount, isUsage, percentUsed, share, type Usage } from './usage.ts';
@@ -77,22 +77,22 @@ export function checksPage({ history, messages, usage, services, shown, working,
   const outages = history.outages.filter((item) => !isUsage(item));
   const amounts = usage && `<section>
       <h2>Free amounts at Cloudflare</h2>
-      ${!usage.items ? '<p class="quiet">Can’t be read. Look at USAGE_TOKEN.</p>' : `<p class="quiet">You get a message at 50% and at 80%. Above the free amount, R2 costs money. On the free plan, Workers and D1 stop until midnight UTC instead.</p>
+      ${!usage.items ? '<p class="quiet">Can’t be read. Check USAGE_TOKEN and USAGE_ACCOUNT.</p>' : `<p class="quiet">You get a message at 50% and at 80%.</p>
       <ul class="amounts">${usage.items.map((item) => `<li class="head"><span>${item.name}<br><strong>${amount(item)}</strong></span><span class="state ${share(item) >= 80 ? 'down' : share(item) >= 50 ? 'work' : 'up'}">${escape(percentUsed(item))}</span></li>`).join('')}</ul>`}
     </section>`;
 
   return layout({
-    title: `${heading} · Besfort checks`,
+    title: `${heading} · ${owner} checks`,
     // An open page loads again every minute, so it never shows an old state for long.
     head: '  <meta http-equiv="refresh" content="60">\n  <meta name="robots" content="noindex">',
     tone,
     heading,
     intro: `${checked ? `Last check: ${time(checked)}, ${ago(checked)}` : 'The first check runs within a few minutes.'}<br>Page from ${time(now)}, ${escape(zone)} time`,
-    main: `${broken ? '<section><h2>The list of further checks is not valid</h2><p class="quiet">MORE_SERVICES has to be a JSON list, and each entry needs its own id, a name and an address. Until then only the services on the public page are checked.</p></section>' : ''}
+    main: `${broken ? '<section><h2>The list of further checks is not valid</h2><p class="quiet">MORE_SERVICES has to be a JSON list, and each entry needs its own <code>id</code>, a <code>name</code> and a <code>url</code>. Until then only the services on the public page are checked.</p></section>' : ''}
     <ul class="services">${rows.map(({ html }) => html).join('')}</ul>
     <section>
       <div class="head"><h2>Messages to your phone</h2><form method="post" action="/checks/test"><button>Send a test</button></form></div>
-      <p class="quiet">Accepted means that Telegram took the message. A summary comes every Monday. If it is missing, look here.</p>
+      <p class="quiet">Accepted means that Telegram took the message. A summary comes every Monday. If none came, send a test.</p>
       ${messages.length ? `<ul class="notes">${messages.map(message).join('')}</ul>` : ''}
     </section>
     ${amounts ?? ''}

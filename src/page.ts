@@ -1,4 +1,4 @@
-import { address, maintenance, services } from './config.ts';
+import { address, description, links, maintenance, name, services } from './config.ts';
 import { bars, escape, layout, pill, stateOf, uptime, type State, type Tone } from './layout.ts';
 import { DAY, KEEP_DAYS, type History, type Outage, type Slot } from './store.ts';
 import { day, duration, time } from './words.ts';
@@ -7,10 +7,10 @@ const span = (days: Slot[], now: number) =>
   days[0]!.at > now - (now % DAY) - (KEEP_DAYS - 1) * DAY ? `since ${day(days[0]!.at)}` : 'in the last 90 days';
 
 function outageRow({ service, started, ended }: Outage): string {
-  const name = services.find(({ id }) => id === service)?.name;
-  if (!name) return '';
+  const found = services.find(({ id }) => id === service);
+  if (!found) return '';
   const when = ended === null ? `since ${time(started)}` : `${time(started)}, for ${duration(ended - started)}`;
-  return `<li><strong>${escape(name)}</strong> <span>${when}</span></li>`;
+  return `<li><strong>${escape(found.name)}</strong> <span>${when}</span></li>`;
 }
 
 export function page(history: History, now: number): string {
@@ -44,18 +44,18 @@ export function page(history: History, now: number): string {
   const outages = history.outages.map(outageRow).join('');
 
   return layout({
-    title: `${heading} · Besfort status`,
-    head: `  <meta name="description" content="Shows whether the Besfort website works, and its outages in the last 90 days.">
+    title: `${heading} · ${escape(name)} status`,
+    head: `  <meta name="description" content="${escape(description)}">
   <link rel="canonical" href="${address}/">
   <meta property="og:type" content="website">
-  <meta property="og:site_name" content="Besfort">
-  <meta property="og:title" content="Besfort status">
-  <meta property="og:description" content="Shows whether the Besfort website works, and its outages in the last 90 days.">
+  <meta property="og:site_name" content="${escape(name)}">
+  <meta property="og:title" content="${escape(name)} status">
+  <meta property="og:description" content="${escape(description)}">
   <meta property="og:url" content="${address}/">
   <meta property="og:image" content="${address}/preview-2.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Besfort status: shows whether the Besfort website works.">
+  <meta property="og:image:alt" content="${escape(name)} status">
   <meta name="twitter:card" content="summary_large_image">`,
     tone,
     heading,
@@ -63,6 +63,6 @@ export function page(history: History, now: number): string {
     main: `${planned}
     <ul class="services">${rows.map(({ html }) => html).join('')}</ul>
     <section><h2>Outages in the last 90 days</h2>${outages ? `<ul class="notes">${outages}</ul>` : '<p class="quiet">None.</p>'}</section>`,
-    footer: '<a href="https://besfort.ai">besfort.ai</a><a href="https://besfort.ai/privacy">Privacy</a>',
+    footer: Object.entries(links).map(([text, url]) => `<a href="${escape(url)}">${escape(text)}</a>`).join(''),
   });
 }

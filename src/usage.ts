@@ -4,8 +4,6 @@ export interface UsageEnv {
   /** Cloudflare API token that can only read the account's statistics. */
   USAGE_TOKEN?: string;
   USAGE_ACCOUNT?: string;
-  /** Added to the message at 80% of an amount that costs money above it, for example what pauses now. */
-  USAGE_NOTE?: string;
 }
 
 export interface Usage {
@@ -14,8 +12,6 @@ export interface Usage {
   used: number;
   free: number;
   bytes?: boolean;
-  /** What happens above the free amount. */
-  above: string;
 }
 
 /** An alarm goes out when this many percent of a free amount are used. */
@@ -25,10 +21,8 @@ const PREFIX = 'usage/';
 const UNREAD = `${PREFIX}unread`;
 
 const MONTH = 31 * 86400;
-const COSTS = 'More than that costs money';
-const STOPS = 'On the free plan it then stops until midnight UTC, at no cost';
 
-// https://developers.cloudflare.com/r2/pricing/. Any other operation counts as a write, the dearer kind.
+// https://developers.cloudflare.com/r2/pricing/. Any other operation counts as a write.
 const FREE = ['DeleteObject', 'DeleteBucket', 'AbortMultipartUpload'];
 const READS = [
   'HeadBucket', 'HeadObject', 'GetObject', 'UsageSummary', 'ReportUsageSummary', 'GetBucketEncryption',
@@ -68,19 +62,19 @@ export async function usage({ USAGE_TOKEN, USAGE_ACCOUNT }: UsageEnv, now: numbe
     });
     const account = ((await response.json()) as Answer).data?.viewer.accounts[0];
     if (!account) throw new Error(`Error ${response.status}`);
-    // Whoever uses R2 has both. One without the other is a gap in the statistics, not a zero.
+    // Storage without operations, or the other way round, counts as not read and not as zero.
     if (!account.storage.length !== !account.operations.length) throw new Error('R2 numbers are incomplete');
 
     const add = (numbers: number[]) => numbers.reduce((total, number) => total + number, 0);
     const operations = (wanted: (type: string) => boolean) =>
       add(account.operations.filter(({ dimensions }) => wanted(dimensions.actionType)).map(({ sum }) => sum.requests));
     return [
-      { id: 'r2-storage', name: 'R2 storage', used: add(account.storage.map(({ max }) => max.payloadSize + max.metadataSize)), free: 10e9, bytes: true, above: COSTS },
-      { id: 'r2-writes', name: 'R2 writes in 31 days', used: operations((type) => !FREE.includes(type) && !READS.includes(type)), free: 1e6, above: COSTS },
-      { id: 'r2-reads', name: 'R2 reads in 31 days', used: operations((type) => READS.includes(type)), free: 10e6, above: COSTS },
-      { id: 'workers', name: 'Workers requests today', used: account.workers[0]?.sum.requests ?? 0, free: 100e3, above: STOPS },
-      { id: 'd1-reads', name: 'D1 rows read today', used: account.database[0]?.sum.rowsRead ?? 0, free: 5e6, above: STOPS },
-      { id: 'd1-writes', name: 'D1 rows written today', used: account.database[0]?.sum.rowsWritten ?? 0, free: 100e3, above: STOPS },
+      { id: 'r2-storage', name: 'R2 storage', used: add(account.storage.map(({ max }) => max.payloadSize + max.metadataSize)), free: 10e9, bytes: true },
+      { id: 'r2-writes', name: 'R2 writes in 31 days', used: operations((type) => !FREE.includes(type) && !READS.includes(type)), free: 1e6 },
+      { id: 'r2-reads', name: 'R2 reads in 31 days', used: operations((type) => READS.includes(type)), free: 10e6 },
+      { id: 'workers', name: 'Workers requests today', used: account.workers[0]?.sum.requests ?? 0, free: 100e3 },
+      { id: 'd1-reads', name: 'D1 rows read today', used: account.database[0]?.sum.rowsRead ?? 0, free: 5e6 },
+      { id: 'd1-writes', name: 'D1 rows written today', used: account.database[0]?.sum.rowsWritten ?? 0, free: 100e3 },
     ];
   } catch (error) {
     console.error('Free amounts not read', error);
@@ -97,13 +91,13 @@ export const percentUsed = (item: Usage) => (share(item) > 0 && share(item) < 1 
 export const amount = ({ used, free, bytes }: Usage) => `${show(used, bytes)} of ${show(free, bytes)}`;
 
 /** The id of each possible alarm, with its text when it is due and '' when it is not. */
-export function alarms(items: Usage[] | undefined, note = ''): [id: string, text: string][] {
-  if (!items) return [[UNREAD, 'Free amounts at Cloudflare: can’t be read, so nothing warns you before they are used up. Look at USAGE_TOKEN.']];
+export function alarms(items: Usage[] | undefined): [id: string, text: string][] {
+  if (!items) return [[UNREAD, 'Free amounts at Cloudflare: can’t be read, so nothing warns you before they are used up. Check USAGE_TOKEN and USAGE_ACCOUNT.']];
   return [
     [UNREAD, ''],
     ...items.flatMap((item) => STEPS.map((step): [string, string] => [
       `${PREFIX}${item.id}/${step}`,
-      share(item) >= step ? `${item.name}: ${percentUsed(item)} of the free amount used, ${amount(item)}. ${item.above}.${note && step === 80 && item.above === COSTS ? ` ${note}` : ''}` : '',
+      share(item) >= step ? `${item.name}: ${percentUsed(item)} of the free amount used, ${amount(item)}.` : '',
     ])),
   ];
 }
