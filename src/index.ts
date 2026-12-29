@@ -5,8 +5,9 @@ import { checksPage } from './checks.ts';
 import { address, maintenance, services, type Service } from './config.ts';
 import { maySend, readNumbers, receive, type NumbersEnv } from './numbers.ts';
 import { page, unavailable } from './page.ts';
+import { plannedAt } from './planned.ts';
 import { results } from './results.ts';
-import { acceptedSince, cleanUp, extra, hasExtra, HOUR, mark, markTold, messages, note, read, save, untold, type Kind, type Outage } from './store.ts';
+import { acceptedSince, cleanUp, DAY, endAtMaintenance, extra, hasExtra, HOUR, mark, markTold, messages, note, read, save, untold, type Kind, type Outage } from './store.ts';
 import { alarms, UNREAD, usage, type UsageEnv } from './usage.ts';
 import { monday, summary } from './week.ts';
 
@@ -35,9 +36,19 @@ const FAILED = { ...PUBLIC, 'cache-control': 'no-store', 'retry-after': '120' };
 
 const seconds = () => Math.floor(Date.now() / 1000);
 
-export const planned = (id: string, now: number) =>
-  maintenance.some(({ from, to, services }) =>
-    services.includes(id) && Date.parse(from) <= now * 1000 && now * 1000 < Date.parse(to));
+export const planned = (id: string, now: number) => !!plannedAt(id, now);
+
+/**
+ * Ends what was still open when a maintenance started. It is tried for a day after the maintenance too,
+ * in case the database could not be written during it.
+ */
+const endings = (db: D1Database, id: string, now: number) =>
+  maintenance
+    .filter(({ services }) => services.includes(id))
+    .map(({ from, to }) => ({ from: Math.floor(Date.parse(from) / 1000), to: Math.floor(Date.parse(to) / 1000) }))
+    .filter(({ from, to }) => from <= now && now < to + DAY)
+    .sort((a, b) => a.from - b.from)
+    .map(({ from, to }) => endAtMaintenance(db, id, from, to));
 
 const isService = (entry: Partial<Service> | null): entry is Service =>
   [entry?.id, entry?.name, entry?.url, entry?.word ?? 'none'].every((value) => typeof value === 'string' && value);
@@ -152,13 +163,15 @@ async function tellNews(env: Env, found: Outage[], all: Service[], now: number, 
 export async function run(env: Env, now: number, pause?: number): Promise<void> {
   const { all, broken } = watched(env);
   const due = all.filter(({ id }) => !planned(id, now));
+  const paused = all.filter(({ id }) => planned(id, now));
   const down: string[] = [];
   const saved = await Promise.allSettled([
     ...due.map(async (service) => {
       const result = await check(service, pause);
       if (!result.up) down.push(service.name);
-      await twice(() => save(env.DB, service.id, result, now), pause);
+      await twice(() => save(env.DB, service.id, result, now, endings(env.DB, service.id, now)), pause);
     }),
+    ...paused.map(({ id }) => twice(() => env.DB.batch(endings(env.DB, id, now)), pause)),
     // A list that can't be read is reported like an outage, with one message now and one when it is right again.
     twice(() => mark(env.DB, 'MORE_SERVICES', broken ? 'The list is not valid, so its services are not checked' : '', now).run(), pause),
     ...(now % 600 < 120 ? [twice(() => watchUsage(env, now), pause)] : []),

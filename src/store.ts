@@ -59,11 +59,19 @@ export const mark = (db: D1Database, id: string, reason: string, now: number) =>
         WHERE NOT EXISTS (SELECT 1 FROM outages WHERE service = ?1 AND ended IS NULL)`).bind(id, now, reason)
     : db.prepare('UPDATE outages SET ended = ?2 WHERE service = ?1 AND ended IS NULL').bind(id, now);
 
-/** Writes one check. */
-export async function save(db: D1Database, id: string, result: Result, now: number): Promise<void> {
+/**
+ * An outage that is open when planned maintenance starts ends there, so the maintenance doesn't count.
+ * One that began later, because the maintenance was entered late, ends where it began.
+ */
+export const endAtMaintenance = (db: D1Database, id: string, from: number, to: number) =>
+  db.prepare('UPDATE outages SET ended = MAX(started, ?2) WHERE service = ?1 AND ended IS NULL AND started < ?3').bind(id, from, to);
+
+/** Writes one check. What is in `first` is written before it, all or nothing. */
+export async function save(db: D1Database, id: string, result: Result, now: number, first: D1PreparedStatement[] = []): Promise<void> {
   const up = result.up ? 1 : 0;
   const ms = result.up ? result.ms : 0;
   await db.batch([
+    ...first,
     db.prepare('INSERT OR REPLACE INTO services (id, checked, up, reason, ms) VALUES (?1, ?2, ?3, ?4, ?5)')
       .bind(id, now, up, result.reason, result.ms),
     db.prepare(slot('hours', 'hour')).bind(id, now - (now % HOUR), up, ms),

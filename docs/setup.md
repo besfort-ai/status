@@ -33,7 +33,7 @@ A service is down when it takes over 10 seconds, answers with an error or answer
 
 To check something without showing it on the public page, put it into the secret `MORE_SERVICES`, as a JSON list in the same form: `[{ "id": "shop", "name": "Shop", "url": "https://shop.example.com/" }]`. Keep both lists together to six services or fewer.
 
-Planned maintenance goes into `src/config.ts` too. The service isn't checked in that time, so there is no alarm and the uptime stays as it is:
+Planned maintenance goes into `src/config.ts` too. The service isn't checked in that time, so there is no alarm and the uptime stays as it is. An outage that is still open ends at the start of the maintenance, with one message to your phone. If the service is still down afterwards, a new outage starts:
 
 ```ts
 { from: '2027-01-31T20:00Z', to: '2027-01-31T22:00Z', services: ['shop'], text: 'New server' }

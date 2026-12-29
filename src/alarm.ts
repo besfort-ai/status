@@ -1,4 +1,5 @@
 import { address, type Service } from './config.ts';
+import { plannedAt } from './planned.ts';
 import type { Outage } from './store.ts';
 import { isUsage, usageLine } from './usage.ts';
 import { duration, time } from './words.ts';
@@ -14,6 +15,11 @@ export function message(outages: Outage[], services: Service[]): string {
     if (isUsage(outage)) return usageLine(outage);
     const { service, started, ended, reason } = outage;
     const name = services.find(({ id }) => id === service)?.name ?? service;
+    // No check runs in planned maintenance, so an end in that time comes from the maintenance.
+    const work = ended === null ? undefined : plannedAt(service, ended);
+    if (work) {
+      return `🔧 ${name}: planned maintenance since ${time(Date.parse(work.from) / 1000)}. The outage before it lasted ${duration(ended! - started)}.`;
+    }
     return ended === null
       ? `🔴 ${name}: down since ${time(started)}. ${reason}.`
       : `🟢 ${name}: back after ${duration(ended - started)}.`;
