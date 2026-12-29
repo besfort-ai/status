@@ -67,6 +67,11 @@ h2 { font: 600 1.3125rem/1.2 var(--display); letter-spacing: -.03em; }
 .none { fill: #e6e6df; }
 .grey { fill: #8b8b83; }
 
+/* Below the bars: which end is today, and the days that weren't perfect. */
+.ends { display: flex; justify-content: space-between; margin: -12px 0 12px; color: var(--mute); font-size: 0.875rem; }
+details { margin-bottom: 8px; color: var(--mute); font-variant-numeric: tabular-nums; }
+summary { padding-block: 8px; font-size: 0.9375rem; font-weight: 600; cursor: pointer; }
+
 /* Details of a check. */
 .facts { color: var(--mute); overflow-wrap: anywhere; }
 .head + .facts { margin-top: 8px; }

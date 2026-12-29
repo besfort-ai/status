@@ -26,17 +26,39 @@ export const stateOf = (last: Last | undefined, now: number): State =>
 
 export const pill = (state: State) => `<span class="state ${state}">${LABELS[state]}</span>`;
 
-/** One bar for each of the last 90 days. */
+/**
+ * The days that weren't perfect as a list that opens, because the titles of the bars show only with a mouse.
+ * The days before the first one with data are not missing: the service wasn't checked yet.
+ */
+function badDays(days: { at: number; slot: Slot | undefined; text: string }[], now: number): string {
+  const first = days.findIndex(({ slot }) => slot);
+  // Just after midnight the first check of the day can still be on its way.
+  const bad = (first < 0 ? [] : days.slice(first))
+    .filter(({ at, slot }) => (slot ? slot.good < slot.checks : now >= at + STALE))
+    .reverse();
+  if (!bad.length) return '';
+  const failed = bad.some(({ slot }) => slot);
+  const missing = bad.some(({ slot }) => !slot);
+  const title = !missing ? 'Days with failed checks' : failed ? 'Days with failed checks or without data' : 'Days without data';
+  return `<details><summary>${title}</summary><ul role="list">${bad.map(({ text }) => `<li>${text}</li>`).join('')}</ul></details>`;
+}
+
+/** One bar for each of the last 90 days, which end of them is today, and the days that weren't perfect. */
 export function bars(slots: Slot[], now: number): string {
   const today = now - (now % DAY);
-  const rects = Array.from({ length: KEEP_DAYS }, (_, index) => {
+  const days = Array.from({ length: KEEP_DAYS }, (_, index) => {
     const at = today - (KEEP_DAYS - 1 - index) * DAY;
     const slot = slots.find((candidate) => candidate.at === at);
-    const kind = !slot ? 'none' : slot.good === slot.checks ? 'good' : slot.good / slot.checks >= 0.99 ? 'some' : 'bad';
     const text = slot ? `${day(at)}: ${percent(slot.good, slot.checks)}` : `${day(at)}: no data`;
+    return { at, slot, text };
+  });
+  const rects = days.map(({ slot, text }, index) => {
+    const kind = !slot ? 'none' : slot.good === slot.checks ? 'good' : slot.good / slot.checks >= 0.99 ? 'some' : 'bad';
     return `<rect class="${kind}" x="${index * 5}" width="4" height="30" rx="1.5"><title>${text}</title></rect>`;
   }).join('');
-  return `<svg class="bars" viewBox="0 0 449 30" preserveAspectRatio="none" role="img" aria-label="Uptime of the last 90 days: ${uptime(slots)}">${rects}</svg>`;
+  return `<svg class="bars" viewBox="0 0 449 30" preserveAspectRatio="none" role="img" aria-label="Uptime of the last 90 days: ${uptime(slots)}">${rects}</svg>
+        <p class="ends"><span>90 days ago</span><span>Today</span></p>
+        ${badDays(days, now)}`;
 }
 
 /** Everything around the content that both pages share. */
