@@ -251,7 +251,9 @@ async function answer(request: Request, env: Env, ctx: ExecutionContext): Promis
     ctx.waitUntil(caches.default.put(key, response.clone()));
   }
   // The cache can hand back a longer cache-control, and then a browser would keep the page for hours.
-  return new Response(response.body, { headers: PUBLIC });
+  // The version is that of the Worker that answers, not of the one that made a page kept in the cache.
+  const version = env.VERSION && { 'x-version': env.VERSION.id.slice(0, 8) };
+  return new Response(response.body, { headers: { ...PUBLIC, ...version } });
 }
 
 export default {

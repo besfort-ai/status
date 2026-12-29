@@ -756,6 +756,28 @@ test('the numbers you send are only behind the sign-in', async () => {
   }
 });
 
+test('the public page says which version answers, also when it comes from the cache', async () => {
+  const id = '1234abcd-5678-90ef-1234-567890abcdef';
+  env.VERSION = { id, tag: '', timestamp: '' };
+  const request = new Request('https://status.example.com/') as Parameters<NonNullable<typeof worker.fetch>>[0];
+  const ctx = { waitUntil: () => undefined } as unknown as ExecutionContext;
+  const fresh = await worker.fetch!(request, env, ctx);
+  assert.equal(fresh.headers.get('x-version'), '1234abcd');
+  assert.ok(!(await fresh.text()).includes('1234abcd'));
+
+  // A location can still hold the page that the version before has made.
+  const cached = { match: async () => new Response('page', { headers: { 'x-version': '0ld0ld00' } }) };
+  Object.assign(globalThis, { caches: { default: cached } });
+  assert.equal((await worker.fetch!(request, env, ctx)).headers.get('x-version'), '1234abcd');
+});
+
+test('the public page works without the version binding', async () => {
+  const request = new Request('https://status.example.com/') as Parameters<NonNullable<typeof worker.fetch>>[0];
+  const response = await worker.fetch!(request, env, { waitUntil: () => undefined } as unknown as ExecutionContext);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('x-version'), null);
+});
+
 test('a browser never keeps the public page for longer than a minute', async () => {
   const cached = { match: async () => new Response('page', { headers: { 'cache-control': 'public, max-age=14400' } }) };
   Object.assign(globalThis, { caches: { default: cached } });
