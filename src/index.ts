@@ -5,8 +5,8 @@ import { checksPage } from './checks.ts';
 import { address, maintenance, services, type Service } from './config.ts';
 import { page, unavailable } from './page.ts';
 import { results } from './results.ts';
-import { acceptedSince, cleanUp, extra, hasExtra, mark, markTold, messages, note, read, save, untold, type Kind } from './store.ts';
-import { alarms, usage, type UsageEnv } from './usage.ts';
+import { acceptedSince, cleanUp, extra, hasExtra, HOUR, mark, markTold, messages, note, read, save, untold, type Kind, type Outage } from './store.ts';
+import { alarms, UNREAD, usage, type UsageEnv } from './usage.ts';
 import { monday, summary } from './week.ts';
 
 export interface Env extends AlarmEnv, AccessEnv, UsageEnv {
@@ -97,6 +97,56 @@ async function tellWithoutDatabase(env: Env, down: string[]): Promise<void> {
   }
 }
 
+/** What was told while the database could not keep it, in the cache of the Cloudflare location. */
+const TOLD = `${address}/told`;
+/** As many outages as fit into one message. */
+const LINES = 30;
+
+/** An outage, and whether its start or its end is the news. */
+const newsKey = ({ service, started, ended }: Outage) => `${service}/${started}/${ended === null ? 'start' : 'end'}`;
+
+/**
+ * The news told from this location, with the time of each. It isn't told again for an hour, and is kept for two:
+ * the end of an alarm can come just when that hour has run out.
+ */
+async function toldHere(now: number): Promise<Map<string, number>> {
+  try {
+    const kept = await caches.default.match(new Request(TOLD));
+    const entries = kept ? await kept.json<[string, number][]>() : [];
+    return new Map(entries.filter(([, at]) => now - at < 2 * HOUR));
+  } catch {
+    return new Map();
+  }
+}
+
+/**
+ * Tells the news and marks it as told. What Telegram doesn't accept stays open and goes out with the next round.
+ * When the database can't be written, the cache remembers for an hour what was told, so it isn't told every round.
+ */
+async function tellNews(env: Env, found: Outage[], all: Service[], now: number, writeFailed: boolean): Promise<void> {
+  if (!found.length) return;
+  const here = await toldHere(now);
+  // Free amounts that can be read again are news only when it was told that they can't.
+  const news = found.filter((outage) => outage.service !== UNREAD || outage.ended === null || outage.told_down
+    || here.has(newsKey({ ...outage, ended: null })) || here.has(newsKey(outage)));
+  const toldLately = (outage: Outage) => now - (here.get(newsKey(outage)) ?? -Infinity) < HOUR;
+  const known = news.filter(toldLately);
+  const fresh = news.filter((outage) => !toldLately(outage)).slice(0, LINES);
+  const accepted = fresh.length && (await tell(env, 'alarm', message(fresh, all), now)) ? fresh : [];
+
+  let remember = writeFailed;
+  try {
+    // D1 allows a limited number of statements in a round. The rest is marked with the next one.
+    await markTold(env.DB, [...accepted, ...known].slice(0, LINES));
+  } catch (error) {
+    console.error('Not marked as told', error);
+    remember = true;
+  }
+  if (!remember || !accepted.length) return;
+  for (const outage of accepted) here.set(newsKey(outage), now);
+  await caches.default.put(new Request(TOLD), Response.json([...here], { headers: { 'cache-control': `max-age=${2 * HOUR}` } })).catch(() => undefined);
+}
+
 /** One round: check everything, write it down, then tell about what changed. */
 export async function run(env: Env, now: number, pause?: number): Promise<void> {
   const { all, broken } = watched(env);
@@ -114,10 +164,11 @@ export async function run(env: Env, now: number, pause?: number): Promise<void> 
   ]);
   for (const result of saved) if (result.status === 'rejected') console.error('Not written down', result.reason);
 
-  // What Telegram doesn't accept stays open and goes out with the next round.
-  const news = saved.some(({ status }) => status === 'rejected') ? undefined : await untold(env.DB, now).catch(() => undefined);
-  if (!news) return tellWithoutDatabase(env, down);
-  if (news.length && (await tell(env, 'alarm', message(news, all), now))) await markTold(env.DB, news);
+  const writeFailed = saved.some(({ status }) => status === 'rejected');
+  const news = await untold(env.DB, now).catch(() => undefined);
+  if (news) await tellNews(env, news, all, now, writeFailed);
+  // The weekly summary and the cleaning up need a database that can be read and written.
+  if (!news || writeFailed) return tellWithoutDatabase(env, down);
 
   const start = monday(now);
   if (start !== undefined && !(await acceptedSince(env.DB, 'week', start))) {

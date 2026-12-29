@@ -508,19 +508,56 @@ test('a browser never keeps the public page for longer than a minute', async () 
   assert.equal(await response.text(), 'page');
 });
 
-/** A database that gives an error for the first `count` requests that match. */
+/**
+ * Makes the database give an error for the first `count` requests that match, and keeps what is in it.
+ * `only` is compared with the SQL and the values after it.
+ */
 function failing(count = Infinity, only = /./) {
-  const works = database();
-  const fail = (sql: string) => only.test(sql) && count-- > 0;
-  const lost = { bind: () => lost, run: async () => { throw new Error('D1_ERROR'); }, all: async () => { throw new Error('D1_ERROR'); } };
+  const works = env.DB;
+  interface Statement { fails(): boolean; real(): D1PreparedStatement }
+  const error = () => new Error('D1_ERROR');
+  const statement = (sql: string, values: unknown[] = []) => {
+    const fails = () => only.test([sql, ...values].join(' ')) && count-- > 0;
+    const real = () => works.prepare(sql).bind(...values);
+    return {
+      fails, real,
+      bind: (...next: unknown[]) => statement(sql, next),
+      run: async () => { if (fails()) throw error(); return real().run(); },
+      all: async () => { if (fails()) throw error(); return real().all(); },
+    };
+  };
   env.DB = {
-    prepare: (sql: string) => (fail(sql) ? lost : works.prepare(sql)),
-    batch: async (statements: unknown[]) => {
-      if (statements.includes(lost)) throw new Error('D1_ERROR');
-      return works.batch(statements as D1PreparedStatement[]);
+    prepare: (sql: string) => statement(sql),
+    batch: async (statements: Statement[]) => {
+      if (statements.some((each) => each.fails())) throw error();
+      return works.batch(statements.map((each) => each.real()));
     },
   } as unknown as D1Database;
 }
+
+/** The cache of one Cloudflare location, which forgets after the time in cache-control. Gives back `round` with its clock. */
+function location() {
+  const kept = new Map<string, { until: number; answer: Response }>();
+  let minute = 0;
+  Object.assign(globalThis, { caches: { default: {
+    match: async ({ url }: Request) => {
+      const found = kept.get(url);
+      return found && minute < found.until ? found.answer.clone() : undefined;
+    },
+    put: async ({ url }: Request, answer: Response) => {
+      const age = Number(/max-age=(\d+)/.exec(answer.headers.get('cache-control') ?? '')![1]);
+      kept.set(url, { until: minute + age / 60, answer });
+    },
+  } } });
+  return (next: number) => {
+    minute = next;
+    return round(next);
+  };
+}
+
+const WRITES = /^(INSERT|UPDATE|DELETE)/;
+const MARKING = /^UPDATE outages SET told_down/;
+const about = (text: RegExp) => sent.filter((message) => text.test(message));
 
 test('a database that is down raises an alarm once an hour, with what is down', async () => {
   services.push(shop);
@@ -563,6 +600,188 @@ test('a database that can only be written raises the alarm too', async () => {
   failing(Infinity, /^SELECT/);
   await round(0);
   assert.match(sent[0]!, /Database: not working\./);
+});
+
+const lostWrites: Record<string, RegExp> = {
+  'the free amounts': /^(INSERT|UPDATE).* usage\//s,
+  MORE_SERVICES: /^(INSERT|UPDATE).* MORE_SERVICES/s,
+};
+for (const [what, only] of Object.entries(lostWrites)) {
+  test(`the end of an outage is told when only the write about ${what} fails`, async () => {
+    env.USAGE_TOKEN = 'token';
+    services.push(shop);
+    const at = location();
+    answers[shop.url] = () => new Response('', { status: 503 });
+    await at(0);
+    assert.equal(sent.length, 1);
+    answers[shop.url] = good(shop.word);
+    failing(Infinity, only);
+    await at(10);
+    assert.equal(about(/Shop: back after 10 min\./).length, 1);
+    assert.equal(about(/Database: not working\..*\nNo outage found in this check\./).length, 1);
+    await at(20);
+    assert.equal(sent.length, 3);
+  });
+
+  test(`an outage is told with its time and reason when only the write about ${what} fails`, async () => {
+    env.USAGE_TOKEN = 'token';
+    services.push(shop);
+    const at = location();
+    answers[shop.url] = () => new Response('', { status: 503 });
+    failing(Infinity, only);
+    await at(0);
+    assert.equal(about(/Shop: down since 10 Jan.*Answered with error 503\./).length, 1);
+    assert.equal(about(/Database: not working\..*\nDown in this check: Shop\./).length, 1);
+    await at(10);
+    assert.equal(sent.length, 2);
+  });
+}
+
+test('news goes out about once an hour while the database can only be read, and not again after that', async () => {
+  services.push(shop);
+  const at = location();
+  answers[shop.url] = () => new Response('', { status: 503 });
+  phone = false;
+  await at(0);
+  const works = env.DB;
+  failing(Infinity, WRITES);
+  await at(2);
+  phone = true;
+  for (let minute = 4; minute < 24; minute += 2) await at(minute);
+  assert.equal(about(/Shop: down since/).length, 1, 'ten rounds');
+  for (let minute = 24; minute <= 64; minute += 2) await at(minute);
+  assert.equal(about(/Shop: down since/).length, 2, 'an hour later');
+
+  env.DB = works;
+  sent = [];
+  for (let minute = 66; minute <= 190; minute += 2) await at(minute);
+  assert.deepEqual(sent, []);
+  answers[shop.url] = good(shop.word);
+  await at(192);
+  await at(194);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!, /Shop: back after 3 h 12 min\./);
+});
+
+test('news that can’t be marked as told goes out once, and the round goes on', async (t) => {
+  const log = t.mock.method(console, 'error', () => undefined);
+  location();
+  answers[website.url] = () => new Response('', { status: 503 });
+  failing(Infinity, MARKING);
+  for (let minute = 0; minute <= 10; minute += 2) await run(env, MONDAY + minute * 60, 0);
+  assert.equal(about(/Website: down since/).length, 1);
+  assert.equal(about(/^🟠 Since 11 Jan/).length, 1, 'the weekly summary');
+  assert.equal(about(/Database/).length, 0);
+  assert.equal(log.mock.callCount(), 6);
+});
+
+test('two outages of the same length are both told while nothing can be marked', async () => {
+  services.push(shop);
+  const at = location();
+  const works = env.DB;
+  failing(Infinity, MARKING);
+  for (let minute = 0; minute <= 20; minute += 2) {
+    answers[shop.url] = minute === 2 || minute === 12 ? () => new Response('', { status: 503 }) : good(shop.word);
+    await at(minute);
+  }
+  assert.equal(about(/Shop: down since/).length, 2);
+  assert.equal(about(/Shop: back after 2 min\./).length, 2);
+  assert.equal(sent.length, 4);
+
+  env.DB = works;
+  for (let minute = 22; minute <= 90; minute += 2) await at(minute);
+  assert.equal(sent.length, 4);
+});
+
+test('a new outage goes out without the one that is remembered', async () => {
+  services.push(shop);
+  const at = location();
+  failing(Infinity, MARKING);
+  answers[shop.url] = () => new Response('', { status: 503 });
+  await at(0);
+  answers[website.url] = () => new Response('', { status: 503 });
+  await at(2);
+  await at(4);
+  assert.equal(sent.length, 2);
+  assert.match(sent[1]!, /^🔴 Website: down since/);
+  assert.equal(sent[1]!.includes('Shop'), false);
+});
+
+test('many remembered outages don’t hold up a new one', async () => {
+  const at = location();
+  const works = env.DB;
+  await env.DB.batch(Array.from({ length: 35 }, (_, index) =>
+    env.DB.prepare("INSERT INTO outages (service, started, ended, reason) VALUES (?1, ?2, ?3, 'No answer')").bind(`old-${index}`, START - 9000 + index, START - 6000)));
+  failing(Infinity, MARKING);
+  await at(0);
+  await at(2);
+  assert.deepEqual(sent.map((text) => text.match(/back after/g)!.length), [30, 5]);
+  answers[website.url] = () => new Response('', { status: 503 });
+  await at(4);
+  assert.equal(sent.length, 3);
+  assert.match(sent[2]!, /^🔴 Website: down since/);
+
+  env.DB = works;
+  for (let minute = 6; minute <= 90; minute += 2) await at(minute);
+  assert.equal(sent.length, 3);
+});
+
+test('what Telegram doesn’t accept is not remembered as told', async () => {
+  const at = location();
+  answers[website.url] = () => new Response('', { status: 503 });
+  failing(Infinity, lostWrites.MORE_SERVICES);
+  phone = false;
+  await at(0);
+  phone = true;
+  await at(2);
+  await at(4);
+  assert.equal(about(/Website: down since/).length, 1);
+});
+
+for (const [what, only] of Object.entries({ 'nothing can be marked': MARKING, 'nothing can be written': WRITES })) {
+  // The alarm goes out in minute 70, so in minute 130 its hour has just run out.
+  for (const back of [80, 130]) {
+    test(`free amounts that can be read again after ${back} minutes are told when ${what} at the alarm`, async () => {
+      env.USAGE_TOKEN = 'token';
+      const at = location();
+      const works = env.DB;
+      used = undefined;
+      await at(0);
+      failing(Infinity, only);
+      for (let minute = 70; minute < back; minute += 10) await at(minute);
+      assert.equal(about(/can’t be read for an hour now/).length, 1);
+      env.DB = works;
+      used = {};
+      await at(back);
+      assert.equal(about(/Free amounts at Cloudflare: can be read again\./).length, 1);
+      const count = sent.length;
+      for (let minute = back + 10; minute <= back + 150; minute += 10) await at(minute);
+      assert.equal(sent.length, count);
+    });
+  }
+}
+
+test('a service whose own result can’t be written is in the message about the database', async () => {
+  services.push(shop);
+  const at = location();
+  answers[shop.url] = () => new Response('', { status: 503 });
+  failing(Infinity, /^INSERT OR REPLACE INTO services.* shop/s);
+  await at(0);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!, /Database: not working\..*\nDown in this check: Shop\./);
+});
+
+test('the weekly summary waits for a round without a failed write', async () => {
+  location();
+  const works = env.DB;
+  failing(Infinity, lostWrites.MORE_SERVICES);
+  await run(env, MONDAY, 0);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!, /Database: not working\./);
+  env.DB = works;
+  await run(env, MONDAY + 120, 0);
+  assert.equal(sent.length, 2);
+  assert.match(sent[1]!, /Since 11 Jan/);
 });
 
 test('one lost write to the database is not an alarm', async () => {

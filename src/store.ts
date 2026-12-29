@@ -73,14 +73,15 @@ export async function save(db: D1Database, id: string, result: Result, now: numb
 }
 
 /**
- * Outages whose start or end nobody has been told about, as many as fit into one message.
+ * Outages whose start or end is not marked as told, the oldest first.
  * Free amounts that can't be read are told only after an hour, because that often ends by itself.
+ * When that lasted an hour but isn't marked, the end is given too: the start can have been told and not marked.
  */
 export async function untold(db: D1Database, now: number): Promise<Outage[]> {
   const { results } = await db
     .prepare(`SELECT * FROM outages WHERE (told_down = 0 OR (ended IS NOT NULL AND told_up = 0))
-      AND NOT (service = ?1 AND told_down = 0 AND (ended IS NOT NULL OR started > ?2)) ORDER BY started LIMIT 30`)
-    .bind(UNREAD, now - HOUR).all<Outage>();
+      AND NOT (service = ?1 AND told_down = 0 AND COALESCE(ended - started < ?3, started > ?2)) ORDER BY started`)
+    .bind(UNREAD, now - HOUR, HOUR).all<Outage>();
   return results;
 }
 
