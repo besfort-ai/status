@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -100,3 +100,17 @@ test('the deploy also works outside of GitHub Actions', async () => {
   const { code, output } = await start(root, 'deploy.sh', [], {});
   assert.equal(code, 0, output);
 });
+
+for (const [run, npx, expected] of [
+  ['a good', ':', 0],
+  ['a failed', 'exit 1', 1],
+] as const) {
+  test(`the deploy leaves no temporary file after ${run} run`, async () => {
+    const root = copy('deploy.sh', BINDING, { npx, jq: `echo ${NEW}` });
+    const temporary = join(root, 'tmp');
+    mkdirSync(temporary);
+    const { code, output } = await start(root, 'deploy.sh', [], { TMPDIR: temporary });
+    assert.equal(code, expected, output);
+    assert.deepEqual(readdirSync(temporary), []);
+  });
+}

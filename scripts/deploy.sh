@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 out="$(mktemp)"
+trap 'rm -f "$out"' EXIT
 WRANGLER_OUTPUT_FILE_PATH="$out" npx wrangler versions upload
 version="$(jq -r 'select(.type == "version-upload") | .version_id' "$out")"
 [ -n "$version" ] || { echo "wrangler gave no version id, nothing was deployed" >&2; exit 1; }
