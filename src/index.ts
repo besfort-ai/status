@@ -82,9 +82,9 @@ async function tell(env: Env, kind: Kind, text: string, now: number): Promise<bo
 }
 
 /** Warns before a free amount at Cloudflare is used up. Without USAGE_TOKEN nothing is read. */
-async function watchUsage(env: Env, now: number): Promise<void> {
+async function watchUsage(env: Env, now: number, reading: () => ReturnType<typeof usage>): Promise<void> {
   if (!env.USAGE_TOKEN) return;
-  const items = await usage(env, now);
+  const items = await reading();
   await env.DB.batch(alarms(items).map(([id, text]) => mark(env.DB, id, text, now)));
 }
 
@@ -166,6 +166,9 @@ export async function run(env: Env, now: number, pause?: number): Promise<void> 
   const due = all.filter(({ id }) => !planned(id, now));
   const paused = all.filter(({ id }) => planned(id, now));
   const down: string[] = [];
+  // Read at most once a round, and only when something needs it.
+  let asked: ReturnType<typeof usage> | undefined;
+  const reading = () => (asked ??= usage(env, now));
   const saved = await Promise.allSettled([
     ...due.map(async (service) => {
       const result = await check(service, pause);
@@ -175,7 +178,7 @@ export async function run(env: Env, now: number, pause?: number): Promise<void> 
     ...paused.map(({ id }) => twice(() => env.DB.batch(endings(env.DB, id, now)), pause)),
     // A list that can't be read is reported like an outage, with one message now and one when it is right again.
     twice(() => mark(env.DB, 'MORE_SERVICES', broken ? 'The list is not valid, so its services are not checked' : '', now).run(), pause),
-    ...(now % 600 < 120 ? [twice(() => watchUsage(env, now), pause)] : []),
+    ...(now % 600 < 120 ? [twice(() => watchUsage(env, now, reading), pause)] : []),
   ]);
   for (const result of saved) if (result.status === 'rejected') console.error('Not written down', result.reason);
 
@@ -187,7 +190,7 @@ export async function run(env: Env, now: number, pause?: number): Promise<void> 
 
   const start = monday(now);
   if (start !== undefined && !(await acceptedSince(env.DB, 'week', start))) {
-    await tell(env, 'week', summary(await read(env.DB, now), all, broken, now, env.USAGE_TOKEN ? { items: await usage(env, now) } : undefined), now);
+    await tell(env, 'week', summary(await read(env.DB, now), all, broken, now, env.USAGE_TOKEN ? { items: await reading() } : undefined), now);
   }
 
   if (now % 86400 < 120) await cleanUp(env.DB, now);
