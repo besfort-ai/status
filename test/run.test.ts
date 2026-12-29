@@ -247,6 +247,33 @@ test('the checks page stays closed without the right sign-in', async () => {
   }
 });
 
+test('the keys for the sign-in belong to the team in the settings and are kept for it', async () => {
+  const pair = await generateKeyPair('RS256');
+  const others = { keys: [{ ...(await exportJWK(pair.publicKey)), kid: '1', alg: 'RS256' }] };
+  const reads = { team: 0, other: 0 };
+  const usual = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (String(url) === 'https://team.cloudflareaccess.com/cdn-cgi/access/certs') reads.team++;
+    if (String(url) === 'https://other.cloudflareaccess.com/cdn-cgi/access/certs') {
+      reads.other++;
+      return Response.json(others);
+    }
+    return usual(url, init);
+  }) as typeof fetch;
+
+  const first = await token();
+  assert.equal((await visit('/checks', { jwt: first })).status, 200);
+  assert.equal((await visit('/checks', { jwt: first })).status, 200);
+  assert.ok(reads.team <= 1, `${reads.team} requests for the same keys`);
+
+  env.ACCESS_TEAM = 'other';
+  const second = await token({ issuer: 'https://other.cloudflareaccess.com', signedWith: pair.privateKey });
+  assert.equal((await visit('/checks', { jwt: second })).status, 200);
+  assert.equal((await visit('/checks', { jwt: second })).status, 200);
+  assert.equal(reads.other, 1);
+  assert.equal((await visit('/checks', { jwt: first })).status, 404);
+});
+
 test('the checks page shows hidden checks, reasons and alarms, and is never stored', async () => {
   env.MORE_SERVICES = JSON.stringify([shop]);
   answers[shop.url] = () => new Response('', { status: 503 });
