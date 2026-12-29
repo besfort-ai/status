@@ -18,6 +18,15 @@ export interface Maintenance {
   text: string;
 }
 
+export interface Note {
+  /** When you write it, in UTC, such as 2027-01-31T20:15Z. */
+  at: string;
+  /** Ids of the services it is about. */
+  services: string[];
+  /** Plain text with at most 500 characters. */
+  text: string;
+}
+
 export const name = 'Besfort';
 export const address = 'https://status.besfort.ai';
 /** For search engines and shared links. */
@@ -35,3 +44,9 @@ export const services: Service[] = [
  * An outage that is still open ends when the work starts.
  */
 export const maintenance: Maintenance[] = [];
+
+/**
+ * What you tell visitors in your own words, the newest first. A note stands below the outage of its service,
+ * or at the top of the page for 24 hours when there is none. It never changes the headline.
+ */
+export const notes: Note[] = [];

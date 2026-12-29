@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { timingSafeEqual } from 'node:crypto';
 import { before, beforeEach, test } from 'node:test';
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey } from 'jose';
-import { maintenance, services } from '../src/config.ts';
+import { maintenance, notes, services } from '../src/config.ts';
 import worker, { planned, run, type Env } from '../src/index.ts';
 import { page } from '../src/page.ts';
 import { messages, note, read } from '../src/store.ts';
@@ -12,7 +12,8 @@ import { database } from './d1.ts';
 // A Sunday, so no weekly summary goes out.
 const START = Date.parse('2027-01-10T12:00Z') / 1000;
 const MONDAY = Date.parse('2027-01-11T07:00Z') / 1000;
-const website = services[0]!;
+// Not the services in src/config.ts, so the tests also pass with yours.
+const website = { id: 'website', name: 'Website', url: 'https://www.example.com/', word: 'Example' };
 const shop = { id: 'shop', name: 'Shop', url: 'https://shop.example.com/', word: 'Basket' };
 
 // Part of the Workers runtime, but not of Node.
@@ -50,6 +51,7 @@ beforeEach(() => {
   phone = true;
   used = {};
   maintenance.length = 0;
+  notes.length = 0;
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     if (url.startsWith('https://api.telegram.org/')) {
       if (!phone) return new Response('', { status: 500 });
@@ -195,7 +197,8 @@ test('a service in MORE_SERVICES raises an alarm and stays off the page', async 
   assert.match(sent[0]!, /Shop: down since/);
   const html = page(await read(env.DB, START), START);
   assert.match(html, /<h1>All systems operational<\/h1>/);
-  assert.equal(/shop|shelves/i.test(html), false);
+  // Your own name, description and links are outside of main and may hold these words.
+  assert.equal(/shop|shelves/i.test(html.split('<main>')[1]!.split('</main>')[0]!), false);
 });
 
 test('the public page shows results only, no settings and no reasons', async () => {

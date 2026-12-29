@@ -1,17 +1,34 @@
-import { address, description, links, maintenance, name, services } from './config.ts';
+import { address, description, links, maintenance, name, notes, services, type Note } from './config.ts';
 import { bars, escape, layout, pill, stateOf, uptime, type State, type Tone } from './layout.ts';
 import { DAY, KEEP_DAYS, type History, type Outage, type Slot } from './store.ts';
 import { day, duration, time } from './words.ts';
 
-const span = (days: Slot[], now: number) =>
-  days[0]!.at > now - (now % DAY) - (KEEP_DAYS - 1) * DAY ? `since ${day(days[0]!.at)}` : 'in the last 90 days';
+/** Start of the first of the 90 days. */
+const firstDay = (now: number) => now - (now % DAY) - (KEEP_DAYS - 1) * DAY;
 
-function outageRow({ service, started, ended }: Outage): string {
-  const found = services.find(({ id }) => id === service);
-  if (!found) return '';
+const span = (days: Slot[], now: number) =>
+  days[0]!.at > firstDay(now) ? `since ${day(days[0]!.at)}` : 'in the last 90 days';
+
+/** The names of the public services among these ids. */
+const namesOf = (ids: string[]) => escape(services.filter(({ id }) => ids.includes(id)).map((service) => service.name).join(', '));
+
+const written = ({ at }: Note) => Date.parse(at) / 1000;
+
+/** Time and text are one paragraph, so a screen reader reads them together. */
+const noteText = (note: Note) =>
+  `<p><time datetime="${escape(note.at)}">${time(written(note))}</time> ${escape(note.text)}</p>`;
+
+/** A note belongs to an outage of its service from the start until 24 hours after the end. */
+const belongs = (note: Note, { service, started, ended }: Outage) =>
+  note.services.includes(service) && written(note) >= started && (ended === null || written(note) <= ended + DAY);
+
+function outageRow({ service, started, ended }: Outage, about: Note[]): string {
   const when = ended === null ? `since ${time(started)}` : `${time(started)}, for ${duration(ended - started)}`;
-  return `<li><strong>${escape(found.name)}</strong> <span>${when}</span></li>`;
+  return `<li><strong>${namesOf([service])}</strong> <span>${when}</span>${about.map(noteText).join('')}</li>`;
 }
+
+const section = (title: string, rows: string[]) =>
+  `<section><h2>${title}</h2>${rows.length ? `<ul class="notes" role="list">${rows.join('')}</ul>` : '<p class="quiet">None.</p>'}</section>`;
 
 const footer = Object.entries(links).map(([text, url]) => `<a href="${escape(url)}">${escape(text)}</a>`).join('');
 
@@ -54,7 +71,19 @@ export function page(history: History, now: number): string {
 
   const planned = current.length ? `<section><h2>Planned maintenance</h2><ul class="notes" role="list">${current.map(({ from, to, services: ids, text }) =>
     `<li><strong>${escape(ids.map(nameOf).filter(Boolean).join(', '))}</strong> <span>${time(Date.parse(from) / 1000)} to ${time(Date.parse(to) / 1000)}</span><p>${escape(text)}</p></li>`).join('')}</ul></section>` : '';
-  const outages = history.outages.map(outageRow).join('');
+
+  const known = notes
+    .filter((note) => written(note) >= firstDay(now) && written(note) <= now && note.services.some(nameOf))
+    .sort((a, b) => written(b) - written(a));
+  const outages = history.outages.filter(({ service }) => nameOf(service));
+  const about = (outage: Outage) => known.filter((note) => belongs(note, outage));
+  // An outage of now has its notes at the top. In the list of all outages it stands without them.
+  const ongoing = outages.filter((outage) => outage.ended === null && about(outage).length);
+  const notices = known.filter((note) => written(note) > now - DAY && !outages.some((outage) => belongs(note, outage)));
+  const top = [
+    ongoing.length ? section(ongoing.length === 1 ? 'Current outage' : 'Current outages', ongoing.map((outage) => outageRow(outage, about(outage)))) : '',
+    notices.length ? section('Notice', notices.map((note) => `<li><strong>${namesOf(note.services)}</strong>${noteText(note)}</li>`)) : '',
+  ].join('');
 
   return layout({
     title: `${heading} · ${escape(name)} status`,
@@ -73,9 +102,9 @@ export function page(history: History, now: number): string {
     tone,
     heading,
     intro: checked ? `Last check: ${time(checked)}` : 'The first check has not run yet.',
-    main: `${planned}
+    main: `${top}${planned}
     <ul class="services" role="list">${rows.map(({ html }) => html).join('')}</ul>
-    <section><h2>Outages in the last 90 days</h2>${outages ? `<ul class="notes" role="list">${outages}</ul>` : '<p class="quiet">None.</p>'}</section>`,
+    ${section('Outages in the last 90 days', outages.map((outage) => outageRow(outage, outage.ended === null ? [] : about(outage))))}`,
     footer,
   });
 }

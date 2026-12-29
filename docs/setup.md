@@ -39,7 +39,23 @@ Planned maintenance goes into `src/config.ts` too. The service isn't checked in 
 { from: '2027-01-31T20:00Z', to: '2027-01-31T22:00Z', services: ['shop'], text: 'New server' }
 ```
 
-After a change in `src/config.ts`, run `npx wrangler deploy` again.
+After a change in `src/config.ts`, run `npm test` and then `npx wrangler deploy` again.
+
+## Tell visitors what is going on
+
+During an outage you can say in your own words what you know and when you will write again. Add a note at the top of `notes` in `src/config.ts`, with the time in UTC and the ids of the services it is about:
+
+```ts
+{ at: '2027-01-31T20:15Z', services: ['shop'], text: 'We found the cause and are bringing the shop back.' }
+```
+
+It is live after a deploy. `npm test` finds a note with a mistake, so run it before you deploy: a time that isn't valid or is in the future, a service that isn't on the public page, no text or more than 500 characters. The workflow in `.github/workflows/deploy.yml` does both after each merge.
+
+- A note stands below an outage of its service when its time is between the start and 24 hours after the end. An outage that still goes on is also shown at the top of the page when it has notes, and they stand only there.
+- Without such an outage it stands at the top as a notice for 24 hours, for example when something is only slow.
+- The headline shows only what the checks measured, and a note doesn't change it.
+- The text is plain. HTML in it isn't used, and an address doesn't become a link.
+- A note disappears after 90 days, like the outages.
 
 ## Open the page with all checks
 
