@@ -3,13 +3,14 @@ import { databaseDown, message, send, type AlarmEnv } from './alarm.ts';
 import { check } from './check.ts';
 import { checksPage } from './checks.ts';
 import { address, maintenance, services, type Service } from './config.ts';
+import { hasKey, receive, type NumbersEnv } from './numbers.ts';
 import { page, unavailable } from './page.ts';
 import { results } from './results.ts';
-import { acceptedSince, cleanUp, extra, hasExtra, HOUR, mark, markTold, messages, note, read, save, untold, type Kind, type Outage } from './store.ts';
+import { acceptedSince, cleanUp, extra, hasExtra, HOUR, mark, markTold, messages, note, numbers, read, save, saveNumbers, untold, type Kind, type Outage } from './store.ts';
 import { alarms, UNREAD, usage, type UsageEnv } from './usage.ts';
 import { monday, summary } from './week.ts';
 
-export interface Env extends AlarmEnv, AccessEnv, UsageEnv {
+export interface Env extends AlarmEnv, AccessEnv, UsageEnv, NumbersEnv {
   DB: D1Database;
   /** Services that are checked but not on the public page, as a JSON list in the form of src/config.ts. */
   MORE_SERVICES?: string;
@@ -199,11 +200,12 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
   }
 
   const { all, broken } = watched(env);
-  const [history, sent, items, script] = await Promise.all([
+  const [history, sent, items, script, own] = await Promise.all([
     read(env.DB, now), messages(env.DB, 10), env.USAGE_TOKEN ? usage(env, now) : undefined, hasExtra(env.DB).catch(() => false),
+    numbers(env.DB).catch(() => undefined),
   ]);
   const found = {
-    history, messages: sent, usage: env.USAGE_TOKEN ? { items } : undefined, services: all, broken, now,
+    history, messages: sent, usage: env.USAGE_TOKEN ? { items } : undefined, numbers: own, services: all, broken, now,
     shown: services.map(({ id }) => id),
     working: all.map(({ id }) => id).filter((id) => planned(id, now)),
   };
@@ -216,12 +218,22 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
   }), { headers: PRIVATE });
 }
 
+/** Takes a list of numbers for the page with all checks from a program of yours. The newest list replaces the one before. */
+async function takeNumbers(request: Request, env: Env): Promise<Response> {
+  const items = await receive(request);
+  if (typeof items === 'string') return new Response(items, { status: 400 });
+  await saveNumbers(env.DB, { received: seconds(), items });
+  return new Response(null, { status: 204 });
+}
+
 /** The addresses behind the sign-in. */
 const CHECKS = ['/checks', '/checks/test', '/checks/results.json', '/checks/extra.js'];
 
 async function answer(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
   if (CHECKS.includes(url.pathname)) return checks(request, env, url);
+  // Not below /checks, because a program can't get past the sign-in there. Without the key it is an unknown address.
+  if (url.pathname === '/numbers' && request.method === 'POST' && (await hasKey(request, env))) return takeNumbers(request, env);
   if (url.pathname !== '/') return new Response('Not found', { status: 404 });
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 });
 

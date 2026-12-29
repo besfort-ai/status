@@ -1,4 +1,5 @@
 import type { Result } from './check.ts';
+import { parse, type Numbers } from './numbers.ts';
 import { UNREAD } from './usage.ts';
 
 export const HOUR = 3600;
@@ -121,6 +122,17 @@ export async function extra(db: D1Database): Promise<string | undefined> {
 export async function hasExtra(db: D1Database): Promise<boolean> {
   const { results } = await db.prepare("SELECT 1 FROM extras WHERE name = 'checks'").all();
   return results.length > 0;
+}
+
+/** The numbers you sent last, or undefined without any. */
+export async function numbers(db: D1Database): Promise<Numbers | undefined> {
+  const { results } = await db.prepare("SELECT body FROM extras WHERE name = 'numbers'").all<{ body: string }>();
+  return parse(results[0]?.body);
+}
+
+export async function saveNumbers(db: D1Database, sent: Numbers): Promise<void> {
+  await db.prepare(`INSERT INTO extras (name, body) VALUES ('numbers', ?)
+    ON CONFLICT (name) DO UPDATE SET body = excluded.body`).bind(JSON.stringify(sent)).run();
 }
 
 export async function cleanUp(db: D1Database, now: number): Promise<void> {

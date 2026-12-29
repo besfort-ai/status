@@ -1,8 +1,9 @@
 import { name as owner, type Service } from './config.ts';
 import { bars, escape, layout, pill, recent, STALE, stateOf, sum, uptime, type State, type Tone } from './layout.ts';
+import { OLD, percentOf, type Item, type Numbers } from './numbers.ts';
 import type { History, Kind, Message, Outage, Slot } from './store.ts';
 import { amount, isUsage, percentUsed, share, type Usage } from './usage.ts';
-import { duration, timeIn } from './words.ts';
+import { clockIn, duration, timeIn } from './words.ts';
 
 const KINDS: Record<Kind, string> = { alarm: 'Alarm', week: 'Weekly summary', test: 'Test' };
 
@@ -15,13 +16,15 @@ const response = (slots: Slot[]) => {
 };
 
 /** The page behind the sign-in: every check with its technical details, and what went to the phone. */
-export function checksPage({ history, messages, all, usage, services, shown, working, broken, now, zone, version, data }: {
+export function checksPage({ history, messages, all, usage, numbers, services, shown, working, broken, now, zone, version, data }: {
   history: History;
   messages: Message[];
   /** Show every message and not only the newest. */
   all: boolean;
   /** How much of the free amounts is used. Left out when nobody asked for it, empty when it can't be read. */
   usage?: { items: Usage[] | undefined } | undefined;
+  /** The numbers you sent last. Left out without any. */
+  numbers?: Numbers | undefined;
   services: Service[];
   /** Ids of the services on the public page. */
   shown: string[];
@@ -94,6 +97,21 @@ export function checksPage({ history, messages, all, usage, services, shown, wor
       <ul class="amounts" role="list">${usage.items.map((item) => `<li class="head"><span>${item.name}<br><strong>${amount(item)}</strong></span><span class="state ${share(item) >= 80 ? 'down' : share(item) >= 50 ? 'work' : 'up'}">${escape(percentUsed(item))}</span></li>`).join('')}</ul>`}
     </section>`;
 
+  const old = numbers && numbers.received < now - OLD;
+  const number = (item: Item) => {
+    const whole = percentOf(item);
+    const [state, color] = whole >= 80 ? ['down', 'bad'] : whole >= 50 ? ['work', 'some'] : ['up', 'good'];
+    const resets = item.resets !== undefined && item.resets > now ? `<br>resets ${time(item.resets)}` : '';
+    // The bar is hidden from screen readers, because the percent stands beside it.
+    return `<li><div class="head"><span><strong>${escape(item.name)}</strong>${resets}</span><span class="state ${old ? 'unknown' : state}">${item.used > 0 && whole < 1 ? escape('<1%') : `${whole}%`}</span></div>
+        <svg class="share" aria-hidden="true"><rect class="none" width="100%" height="100%"/><rect class="${old ? 'past' : color}" width="${Math.round(item.used * 1000) / 10}%" height="100%"/></svg></li>`;
+  };
+  const own = !numbers?.items.length ? '' : `<section>
+      <h2>Your numbers</h2>
+      ${old ? `<p class="quiet">Last update ${clockIn(zone, now)(numbers.received)}</p>` : ''}
+      <ul class="amounts" role="list">${numbers.items.map(number).join('')}</ul>
+    </section>`;
+
   return layout({
     title: `${heading} · ${owner} checks`,
     // public/checks.js keeps an open page up to date. Without scripts the page loads again every minute. That needs
@@ -116,6 +134,7 @@ export function checksPage({ history, messages, all, usage, services, shown, wor
       ${more}
     </section>
     ${amounts ?? ''}
+    ${own}
     <section><h2>Outages in the last 90 days</h2>${outages.length ? `<ul class="notes" role="list">${outages.map(outage).join('')}</ul>` : '<p class="quiet">None.</p>'}</section>`,
     footer: '<a href="/">Public page</a>',
   });
