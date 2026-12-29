@@ -86,6 +86,8 @@ section + .services { border-top: 1px solid var(--line); }
 .notes li { margin-top: 16px; }
 .notes span:not(.state), .notes p, .quiet { color: var(--mute); }
 .notes p { white-space: pre-line; overflow-wrap: anywhere; }
+.notes p:has(time) { margin-top: 8px; }
+.notes time { color: var(--ink); font-weight: 600; }
 .quiet { margin-top: 8px; }
 .messages a { display: inline-block; margin-top: 8px; padding-block: 8px; color: inherit; font-weight: 600; text-decoration-color: var(--line); text-decoration-thickness: 1px; text-underline-offset: 4px; }
 .messages a:hover { text-decoration-color: var(--lime-line); }
