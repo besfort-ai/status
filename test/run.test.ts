@@ -533,6 +533,52 @@ test('the checks page and the summary show the free amounts', async () => {
   assert.match(await (await visit('/checks', { jwt: await token() })).text(), /Can’t be read right now/);
 });
 
+/** Counts the requests for the free amounts from now on. */
+function countReadings() {
+  const answer = globalThis.fetch;
+  const count = { value: 0 };
+  globalThis.fetch = ((url: string, init?: RequestInit) => {
+    if (url === 'https://api.cloudflare.com/client/v4/graphql') count.value++;
+    return answer(url, init);
+  }) as typeof fetch;
+  return count;
+}
+
+test('a round that watches the free amounts and sends the summary reads them once', async () => {
+  env.USAGE_TOKEN = 'token';
+  used = { storage: 5.2e9 };
+  const readings = countReadings();
+  await run(env, MONDAY, 0);
+  assert.equal(readings.value, 1);
+  // The alarm is written down in this round and told in it, and the summary has the same numbers.
+  assert.match(sent[0]!, /^🟠 R2 storage: 52% of the free amount used/);
+  assert.match(sent[1]!, /R2 storage is highest, 52%/);
+});
+
+test('a round with only the summary or only the watching reads the free amounts once', async () => {
+  env.USAGE_TOKEN = 'token';
+  used = { storage: 170e6 };
+  const readings = countReadings();
+  await run(env, MONDAY + 120, 0);
+  assert.equal(readings.value, 1, 'only the summary');
+  assert.match(sent[0]!, /R2 storage is highest, 1%/);
+  await run(env, MONDAY + 600, 0);
+  assert.equal(readings.value, 2, 'only the watching, with a new reading');
+  assert.equal(sent.length, 1);
+});
+
+test('a reading that fails is told by the watching and by the summary', async () => {
+  env.USAGE_TOKEN = 'token';
+  used = undefined;
+  const readings = countReadings();
+  await run(env, MONDAY, 0);
+  // One reading tries twice.
+  assert.equal(readings.value, 2);
+  assert.match(sent[0]!, /The free amounts at Cloudflare can’t be read\./);
+  await run(env, MONDAY + 3600, 0);
+  assert.match(sent[1]!, /can’t be read for an hour now/);
+});
+
 const NUMBERS_KEY = 'a-long-random-key';
 const disk = { name: 'Backup disk', used: 0.42 };
 const allowance = { name: 'Mobile data', used: 0.875 };
@@ -1070,6 +1116,22 @@ test('one lost write to the database is not an alarm', async () => {
   failing(1);
   await round(0);
   assert.deepEqual(sent, []);
+});
+
+test('a lost write about the free amounts is tried again with the same reading', async () => {
+  env.USAGE_TOKEN = 'token';
+  used = { storage: 5.2e9 };
+  const readings = countReadings();
+  failing(1, lostWrites['the free amounts']);
+  const { batch } = env.DB;
+  let lost = 0;
+  env.DB.batch = ((statements) => batch(statements).catch((error) => { lost++; throw error; })) as typeof batch;
+  await round(0);
+  assert.equal(lost, 1);
+  assert.equal(readings.value, 1);
+  // The alarm is told from what the database holds, so the second try wrote it down.
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!, /^🟠 R2 storage: 52% of the free amount used/);
 });
 
 test('without the database a visitor reads that the status can’t be shown', async () => {
