@@ -1,5 +1,6 @@
 import type { Service } from './config.ts';
 import { recent, STALE, stateOf, sum, type State } from './layout.ts';
+import type { Numbers } from './numbers.ts';
 import type { History, Message, Slot } from './store.ts';
 import { isUsage, type Usage } from './usage.ts';
 
@@ -16,10 +17,11 @@ const span = (slots: Slot[]) => ({
 });
 
 /** What the page with all checks shows, as data for another program. Times are UTC. */
-export function results({ history, messages, usage, services, shown, working, broken, now }: {
+export function results({ history, messages, usage, numbers, services, shown, working, broken, now }: {
   history: History;
   messages: Message[];
   usage?: { items: Usage[] | undefined } | undefined;
+  numbers?: Numbers | undefined;
   services: Service[];
   shown: string[];
   working: string[];
@@ -63,6 +65,11 @@ export function results({ history, messages, usage, services, shown, working, br
     /** Null when the free amounts aren't watched, `items` null when they can't be read. */
     usage: usage ? {
       items: usage.items?.map(({ id, name, used, free, bytes }) => ({ id, name, used, free, unit: bytes ? 'bytes' : 'count' })) ?? null,
+    } : null,
+    /** The list you sent. Null without one. */
+    numbers: numbers ? {
+      received: iso(numbers.received),
+      items: numbers.items.map(({ name, used, resets }) => ({ name, used, resets: resets === undefined ? null : iso(resets) })),
     } : null,
   };
 }

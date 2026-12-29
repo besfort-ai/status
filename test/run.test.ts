@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { timingSafeEqual } from 'node:crypto';
 import { before, beforeEach, test } from 'node:test';
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey } from 'jose';
 import { maintenance, services } from '../src/config.ts';
@@ -13,6 +14,9 @@ const START = Date.parse('2027-01-10T12:00Z') / 1000;
 const MONDAY = Date.parse('2027-01-11T07:00Z') / 1000;
 const website = services[0]!;
 const shop = { id: 'shop', name: 'Shop', url: 'https://shop.example.com/', word: 'Basket' };
+
+// Part of the Workers runtime, but not of Node.
+Object.assign(crypto.subtle, { timingSafeEqual });
 
 let env: Env;
 let answers: Record<string, () => Response>;
@@ -524,6 +528,232 @@ test('the checks page and the summary show the free amounts', async () => {
   assert.match(sent[0]!, /R2 storage is highest, 1% \(0\.17 GB of 10 GB\)/);
   used = undefined;
   assert.match(await (await visit('/checks', { jwt: await token() })).text(), /Can’t be read right now/);
+});
+
+const NUMBERS_KEY = 'a-long-random-key';
+const disk = { name: 'Backup disk', used: 0.42 };
+const allowance = { name: 'Mobile data', used: 0.875 };
+
+/** Sends a body to /numbers, with the right key when no other header is given. */
+const post = (body: BodyInit, headers: Record<string, string> = { authorization: `Bearer ${NUMBERS_KEY}` }, method = 'POST') =>
+  worker.fetch(new Request('https://status.example.com/numbers', {
+    method, headers, ...(method === 'POST' && { body, duplex: 'half' }),
+  } as RequestInit) as Parameters<typeof worker.fetch>[0], env, {} as ExecutionContext) as Promise<Response>;
+const sendList = async (list: unknown) => (await post(JSON.stringify(list))).status;
+
+const checksHtml = async (timezone?: string) => {
+  const request = new Request('https://status.example.com/checks', { headers: { 'cf-access-jwt-assertion': await token() } });
+  return (await worker.fetch(Object.assign(request, { cf: { timezone } }) as unknown as Parameters<typeof worker.fetch>[0], env, {} as ExecutionContext)).text();
+};
+const numbersData = async () => (await (await visit('/checks/results.json', { jwt: await token() })).json() as { numbers: unknown }).numbers;
+/** The section with your numbers, or undefined when it isn't there. */
+const section = (html: string) => /<section>\s*<h2>Your numbers<\/h2>.*?<\/section>/s.exec(html)?.[0];
+
+/** The label, its text and the bar of each number, as classes and text. */
+const looks = (html: string) =>
+  [...section(html)!.matchAll(/<span class="state (\w+)">([^<]*)<\/span>.*?<rect class="(\w+)"/gs)].map(([, label, percent, bar]) => [label, percent, bar]);
+
+/** A body that never ends, and how often a piece of it was read. */
+function endless() {
+  const read = { pieces: 0 };
+  const body = new ReadableStream({
+    pull(controller) {
+      read.pieces++;
+      controller.enqueue(new TextEncoder().encode(' '.repeat(1024)));
+    },
+  }, { highWaterMark: 0 });
+  return { read, body };
+}
+
+test('sending numbers without the right key looks like an unknown address', async () => {
+  const seen = async (response: Response) => ({ status: response.status, text: await response.text(), headers: [...response.headers] });
+  const unknown = await seen(await visit('/something'));
+  assert.deepEqual([unknown.status, unknown.text], [404, 'Not found']);
+  const list = JSON.stringify([disk]);
+  const right = { authorization: `Bearer ${NUMBERS_KEY}` };
+
+  assert.deepEqual(await seen(await post(list, right)), unknown, 'no secret');
+  assert.deepEqual(await seen(await post(list, { authorization: 'Bearer undefined' })), unknown, 'no secret, and its name as text');
+  env.NUMBERS_KEY = '';
+  assert.deepEqual(await seen(await post(list, { authorization: 'Bearer ' })), unknown, 'an empty secret');
+
+  env.NUMBERS_KEY = NUMBERS_KEY;
+  const wrong: Record<string, Record<string, string>> = {
+    'no key': {}, 'an empty key': { authorization: 'Bearer ' }, 'another key': { authorization: 'Bearer another-long-key-' },
+    'the start of the key': { authorization: `Bearer ${NUMBERS_KEY.slice(0, -1)}` }, 'no Bearer': { authorization: NUMBERS_KEY },
+  };
+  for (const [what, headers] of Object.entries(wrong)) assert.deepEqual(await seen(await post(list, headers)), unknown, what);
+  for (const method of ['GET', 'PUT', 'DELETE', 'OPTIONS']) assert.deepEqual(await seen(await post('', right, method)), unknown, method);
+  assert.equal(await numbersData(), null);
+
+  const { read, body } = endless();
+  assert.deepEqual(await seen(await post(body, wrong['another key'])), unknown);
+  assert.equal(read.pieces, 0, 'the body is read only after the key');
+  assert.equal(await sendList([disk]), 204);
+});
+
+test('the page with all checks shows the numbers you send, and the newest list replaces the one before', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: START * 1000 });
+  env.NUMBERS_KEY = NUMBERS_KEY;
+  assert.equal(section(await checksHtml()), undefined);
+  assert.equal(await numbersData(), null);
+
+  const resets = START + 2 * 86400;
+  const response = await post(JSON.stringify([{ ...disk, resets }, { name: 'Old allowance', used: 0.29, resets: START - 60 }, { name: 'Nearly nothing', used: 0.004 }]));
+  assert.deepEqual([response.status, await response.text()], [204, '']);
+  const html = section(await checksHtml('Asia/Tokyo'))!;
+  assert.match(html, /Backup disk<\/strong><br>resets 12 Jan, 21:00<\/span><span class="state up">42%<\/span>/);
+  assert.match(html, /<svg class="meter" aria-hidden="true"><rect class="good" width="42%"/);
+  assert.match(html, /Old allowance<\/strong><\/span><span class="state up">29%</, 'a time in the past is left out');
+  assert.match(html, /Nearly nothing.*>&#60;1%</);
+  assert.equal(html.includes('Last update'), false);
+  assert.equal(html.includes('style='), false);
+  assert.deepEqual(await numbersData(), { received: '2027-01-10T12:00:00.000Z', items: [
+    { ...disk, resets: '2027-01-12T12:00:00.000Z' },
+    { name: 'Old allowance', used: 0.29, resets: '2027-01-10T11:59:00.000Z' },
+    { name: 'Nearly nothing', used: 0.004, resets: null },
+  ] });
+
+  t.mock.timers.tick(60_000);
+  assert.equal(await sendList([allowance]), 204);
+  const next = section(await checksHtml())!;
+  assert.match(next, /Mobile data.*>87%</);
+  assert.equal(next.includes('Backup disk'), false);
+  assert.deepEqual(await numbersData(), { received: '2027-01-10T12:01:00.000Z', items: [{ ...allowance, resets: null }] });
+  assert.deepEqual(sent, []);
+});
+
+test('your numbers are amber from 50% and red from 80%, on the label and the bar', async () => {
+  env.NUMBERS_KEY = NUMBERS_KEY;
+  assert.equal(await sendList([0, 0.499, 0.5, 0.799, 0.8, 1].map((used) => ({ name: `Disk ${used}`, used }))), 204);
+  assert.deepEqual(looks(await checksHtml()), [
+    ['up', '0%', 'good'], ['up', '49%', 'good'],
+    ['work', '50%', 'some'], ['work', '79%', 'some'],
+    ['down', '80%', 'bad'], ['down', '100%', 'bad'],
+  ]);
+});
+
+test('a list of numbers with a mistake is refused as a whole, and the one before stays', async (t) => {
+  const logs = (['log', 'info', 'warn', 'error'] as const).map((name) => t.mock.method(console, name, () => undefined));
+  env.NUMBERS_KEY = NUMBERS_KEY;
+  assert.equal(await sendList([disk]), 204);
+  const before = await numbersData();
+
+  const lists: Record<string, unknown> = {
+    '21 entries': Array.from({ length: 21 }, (_, index) => ({ name: `Disk ${index}`, used: 0 })),
+    'no list': disk, 'null': null, 'an entry that is null': [null], 'an entry that is a list': [[]],
+    'used of 1.1': [{ ...disk, used: 1.1 }], 'used below 0': [{ ...disk, used: -0.1 }], 'used as text': [{ ...disk, used: '0.5' }], 'no used': [{ name: 'Disk' }],
+    'a name of 41 letters': [{ ...disk, name: 'a'.repeat(41) }], 'an empty name': [{ ...disk, name: '' }], 'a name of spaces': [{ ...disk, name: '  ' }],
+    'a line end in a name': [{ ...disk, name: 'a\n' }], 'another line end': [{ ...disk, name: 'a\u2028b' }], 'a control character': [{ ...disk, name: 'a\u0007b' }],
+    'a number as name': [{ ...disk, name: 7 }], 'no name': [{ used: 0.5 }],
+    'a name twice': [disk, disk], 'an unknown field': [{ ...disk, colour: 'red' }], 'one mistake among good ones': [allowance, { ...disk, used: 2 }],
+    'half a second': [{ ...disk, resets: 1.5 }], 'resets as text': [{ ...disk, resets: '1798761600' }], 'resets as null': [{ ...disk, resets: null }],
+    'milliseconds': [{ ...disk, resets: 1798761600000 }], 'a time no calendar has': [{ ...disk, resets: 1e300 }], 'a time before 1970': [{ ...disk, resets: -1 }],
+  };
+  const long = JSON.stringify([disk]) + ' '.repeat(8192);
+  const bodies: Record<string, BodyInit> = {
+    ...Object.fromEntries(Object.entries(lists).map(([what, list]) => [what, JSON.stringify(list)])),
+    'no JSON': '[{', 'nothing': '', 'no text': new Uint8Array([0x5b, 0xff, 0x5d]), 'more than 8 KB': long,
+  };
+  for (const [what, body] of Object.entries(bodies)) {
+    const response = await post(body);
+    assert.equal(response.status, 400, what);
+    assert.match(await response.text(), /^[A-Z][^.\n]{10,150}\.$/, what);
+  }
+  assert.equal((await post(long, { authorization: `Bearer ${NUMBERS_KEY}`, 'content-length': '40' })).status, 400, 'a wrong content-length');
+  const { read, body } = endless();
+  assert.equal((await post(body)).status, 400, 'a body without an end');
+  assert.ok(read.pieces <= 10, `${read.pieces} KB read`);
+
+  assert.deepEqual(await numbersData(), before);
+  assert.deepEqual(logs.map((log) => log.mock.callCount()), [0, 0, 0, 0]);
+
+  const most = Array.from({ length: 20 }, (_, index) => ({ name: `${index}`.padEnd(40, 'ü'), used: index % 2, resets: 1798761600 }));
+  assert.equal(await sendList(most), 204, 'the longest list');
+});
+
+test('when the database can’t be written, sending numbers fails and the list before stays', async () => {
+  env.NUMBERS_KEY = NUMBERS_KEY;
+  assert.equal(await sendList([disk]), 204);
+  const before = await numbersData();
+  failing(Infinity, /INSERT INTO extras/);
+  assert.equal(await sendList([allowance]), 503);
+  assert.deepEqual(await numbersData(), before);
+});
+
+test('a name with HTML in it stands on the page as text', async () => {
+  env.NUMBERS_KEY = NUMBERS_KEY;
+  await env.DB.prepare("INSERT INTO extras (name, body) VALUES ('checks', 'alert(1)')").all();
+  assert.equal(await sendList([{ name: '<script>alert(2)</script>', used: 0.5 }]), 204);
+  const html = await checksHtml();
+  assert.equal(html.includes('<script>alert(2)'), false);
+  assert.match(section(html)!, /&#60;script&#62;alert\(2\)&#60;\/script&#62;/);
+});
+
+test('numbers older than 30 minutes say when they came, with grey bars and labels without color', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: START * 1000 });
+  env.NUMBERS_KEY = NUMBERS_KEY;
+  await sendList([disk, { name: 'Full disk', used: 0.95 }]);
+  t.mock.timers.tick(30 * 60_000);
+  const fresh = await checksHtml();
+  assert.equal(section(fresh)!.includes('Last update'), false);
+  assert.deepEqual(looks(fresh), [['up', '42%', 'good'], ['down', '95%', 'bad']]);
+  t.mock.timers.tick(60_000);
+  const old = await checksHtml();
+  assert.match(section(old)!, /Last update 12:00</);
+  assert.deepEqual(looks(old), [['unknown', '42%', 'grey'], ['unknown', '95%', 'grey']]);
+  // In Auckland it was 01:00 on the next day.
+  assert.match(section(await checksHtml('Pacific/Auckland'))!, /Last update 01:00</);
+  t.mock.timers.tick(86400_000);
+  assert.match(section(await checksHtml())!, /Last update 10 Jan, 12:00</);
+  t.mock.timers.tick(364 * 86400_000);
+  assert.match(section(await checksHtml())!, /Last update 10 Jan, 12:00</, 'the same day a year after');
+});
+
+test('an empty list of numbers removes the section, and your own script still loads', async () => {
+  env.NUMBERS_KEY = NUMBERS_KEY;
+  const jwt = await token();
+  await sendList([disk]);
+  assert.equal((await visit('/checks/extra.js', { jwt })).status, 404, 'the numbers are not a script');
+  assert.equal((await checksHtml()).includes('extra.js'), false);
+  await env.DB.prepare("INSERT INTO extras (name, body) VALUES ('checks', 'alert(1)')").all();
+  assert.ok(section(await checksHtml()));
+  assert.equal(await sendList([]), 204);
+  const html = await checksHtml();
+  assert.equal(section(html), undefined);
+  assert.ok(html.includes('/checks/extra.js'));
+  assert.equal(await (await visit('/checks/extra.js', { jwt })).text(), 'alert(1)');
+});
+
+test('numbers that can’t be read count like none, and the rest of the page works', async () => {
+  const jwt = await token();
+  for (const body of ['', '[', 'null', '[]', '{"received":1}', '{"received":1e300,"items":[]}', `{"items":${JSON.stringify([disk])}}`, '{"received":1,"items":[{"name":"Disk","used":"1"}]}']) {
+    await env.DB.prepare("INSERT OR REPLACE INTO extras (name, body) VALUES ('numbers', ?)").bind(body).all();
+    const response = await visit('/checks', { jwt });
+    assert.equal(response.status, 200, body);
+    assert.equal(section(await response.text()), undefined, body);
+    assert.equal(await numbersData(), null, body);
+  }
+  failing(Infinity, /extras/);
+  assert.equal((await visit('/checks', { jwt })).status, 200);
+});
+
+test('the numbers you send are only behind the sign-in', async () => {
+  env.NUMBERS_KEY = NUMBERS_KEY;
+  const open = async () => {
+    const waiting = { waitUntil: () => undefined } as unknown as ExecutionContext;
+    const response = await worker.fetch(new Request('https://status.example.com/') as Parameters<typeof worker.fetch>[0], env, waiting);
+    assert.equal(response.status, 200);
+    return response.text();
+  };
+  const before = await open();
+  assert.equal(await sendList([disk]), 204);
+  const after = await open();
+  for (const html of [before, after]) for (const hidden of ['Backup disk', 'Your numbers', '42%']) assert.equal(html.includes(hidden), false, hidden);
+  for (const path of ['/checks', '/checks/results.json']) {
+    const response = await visit(path);
+    assert.deepEqual([response.status, await response.text()], [404, 'Not found'], path);
+  }
 });
 
 test('a browser never keeps the public page for longer than a minute', async () => {

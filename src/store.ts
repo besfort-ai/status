@@ -123,6 +123,16 @@ export async function hasExtra(db: D1Database): Promise<boolean> {
   return results.length > 0;
 }
 
+/** The numbers you sent, as they were stored, or undefined without any. */
+export async function numbersRow(db: D1Database): Promise<string | undefined> {
+  const { results } = await db.prepare("SELECT body FROM extras WHERE name = 'numbers'").all<{ body: string }>();
+  return results[0]?.body;
+}
+
+export async function saveNumbers(db: D1Database, body: string): Promise<void> {
+  await db.prepare("INSERT INTO extras (name, body) VALUES ('numbers', ?) ON CONFLICT (name) DO UPDATE SET body = excluded.body").bind(body).run();
+}
+
 export async function cleanUp(db: D1Database, now: number): Promise<void> {
   const oldest = now - (now % DAY) - KEEP_DAYS * DAY;
   await db.batch([
