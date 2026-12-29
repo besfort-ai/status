@@ -31,7 +31,9 @@
   const tell = (name, detail) => document.dispatchEvent(new CustomEvent(`checks:${name}`, { detail }));
 
   function sync(have, want) {
-    for (const { name } of [...have.attributes]) if (!want.hasAttribute(name)) have.removeAttribute(name);
+    // Whether a list is open is up to whoever reads the page.
+    const kept = (name) => have.nodeName === 'DETAILS' && name === 'open';
+    for (const { name } of [...have.attributes]) if (!want.hasAttribute(name) && !kept(name)) have.removeAttribute(name);
     for (const { name, value } of want.attributes) if (have.getAttribute(name) !== value) have.setAttribute(name, value);
     syncChildren(have, want);
   }
