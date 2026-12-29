@@ -151,6 +151,16 @@ export async function cleanUp(db: D1Database, now: number): Promise<void> {
   ]);
 }
 
+/** When a service was down. Without the reason, which only the page behind the sign-in says. */
+export type Span = Pick<Outage, 'service' | 'started' | 'ended'>;
+
+/** The outages that go on or ended since then. */
+export async function outagesSince(db: D1Database, since: number): Promise<Span[]> {
+  const { results } = await db
+    .prepare('SELECT service, started, ended FROM outages WHERE ended IS NULL OR ended >= ?').bind(since).all<Span>();
+  return results;
+}
+
 export async function read(db: D1Database, now: number): Promise<History> {
   const firstDay = now - (now % DAY) - (KEEP_DAYS - 1) * DAY;
   const [services, hours, days, outages] = await db.batch([

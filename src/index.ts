@@ -3,6 +3,7 @@ import { databaseDown, message, send, type AlarmEnv } from './alarm.ts';
 import { check } from './check.ts';
 import { checksPage } from './checks.ts';
 import { address, maintenance, services, type Service } from './config.ts';
+import { feed } from './feed.ts';
 import { maySend, readNumbers, receive, type NumbersEnv } from './numbers.ts';
 import { page, unavailable } from './page.ts';
 import { plannedAt } from './planned.ts';
@@ -239,21 +240,23 @@ async function answer(request: Request, env: Env, ctx: ExecutionContext): Promis
   if (CHECKS.includes(url.pathname)) return checks(request, env, url);
   // Without the right key the answer is the one of an unknown address, so nobody can tell whether this is in use.
   if (url.pathname === '/numbers' && await maySend(request, env)) return receive(request, env.DB);
-  if (url.pathname !== '/') return new Response('Not found', { status: 404 });
+  const followed = url.pathname === '/feed.xml';
+  if (url.pathname !== '/' && !followed) return new Response('Not found', { status: 404 });
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 });
 
-  // Each Cloudflare location keeps the page for a minute, so many visitors need few reads from the database.
-  const key = new Request(address);
+  // Each Cloudflare location keeps the page and the feed for a minute, so many visitors need few reads from the database.
+  const key = new Request(followed ? `${address}/feed.xml` : address);
+  const headers = followed ? { ...PUBLIC, 'content-type': 'application/atom+xml; charset=utf-8' } : PUBLIC;
   let response = await caches.default.match(key);
   if (!response) {
     const now = seconds();
-    response = new Response(page(await read(env.DB, now), now), { headers: PUBLIC });
+    response = new Response(followed ? await feed(env.DB, now) : page(await read(env.DB, now), now), { headers });
     ctx.waitUntil(caches.default.put(key, response.clone()));
   }
   // The cache can hand back a longer cache-control, and then a browser would keep the page for hours.
   // The version is that of the Worker that answers, not of the one that made a page kept in the cache.
   const version = env.VERSION && { 'x-version': env.VERSION.id.slice(0, 8) };
-  return new Response(response.body, { headers: { ...PUBLIC, ...version } });
+  return new Response(response.body, { headers: { ...headers, ...version } });
 }
 
 export default {
