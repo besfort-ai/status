@@ -9,7 +9,8 @@ export interface AccessEnv {
   ACCESS_EMAIL?: string;
 }
 
-let keys: JWTVerifyGetKey | undefined;
+/** The keys of the team they were read for. They are kept until the settings name another team. */
+let known: { issuer: string; keys: JWTVerifyGetKey } | undefined;
 
 /** Whether the right person is signed in with Cloudflare Access. The Worker checks the signature itself. */
 export async function signedIn(request: Request, env: AccessEnv): Promise<boolean> {
@@ -17,9 +18,11 @@ export async function signedIn(request: Request, env: AccessEnv): Promise<boolea
   const token = request.headers.get('cf-access-jwt-assertion');
   if (!team || !audience || !email || !token) return false;
   const issuer = `https://${team}.cloudflareaccess.com`;
-  keys ??= createRemoteJWKSet(new URL(`${issuer}/cdn-cgi/access/certs`));
+  if (known?.issuer !== issuer) {
+    known = { issuer, keys: createRemoteJWKSet(new URL(`${issuer}/cdn-cgi/access/certs`)) };
+  }
   try {
-    const { payload } = await jwtVerify(token, keys, {
+    const { payload } = await jwtVerify(token, known.keys, {
       issuer, audience, algorithms: ['RS256'], requiredClaims: ['exp', 'email'],
     });
     return String(payload.email).toLowerCase() === email.toLowerCase();
