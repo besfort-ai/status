@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
-# Checks that the live address serves the status page and this version's stylesheet. Tries for two
-# minutes, because a new version takes a moment to reach every location.
+# Checks that the live address serves the status page and this version's stylesheet. With VERSION_ID
+# set, the version that answers must be that one too. Tries for two minutes, because a new version
+# takes a moment to reach every location.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 address="${1:-$(sed -n "s/^export const address = '\(.*\)';/\1/p" src/config.ts)}"
+# Without the version binding the page cannot say which version it is.
+want=''
+if grep -q '^[[:space:]]*"version_metadata"' wrangler.jsonc; then want="${VERSION_ID:-}"; fi
+want="${want:0:8}"
 
 for _ in $(seq 12); do
-  html="$(curl -fsS "$address/" || true)"
+  html="$(curl -fsS -i "$address/" || true)"
   if [[ "$html" == *" status</title>"* ]] &&
+    [[ -z "$want" || "${html,,}" == *$'\nx-version: '"$want"$'\r'* ]] &&
     curl -fsS "$address/style.css" | cmp -s - public/style.css; then
     echo "$address serves the status page."
     exit 0

@@ -9,3 +9,5 @@ WRANGLER_OUTPUT_FILE_PATH="$out" npx wrangler versions upload
 version="$(jq -r 'select(.type == "version-upload") | .version_id' "$out")"
 [ -n "$version" ] || { echo "wrangler gave no version id, nothing was deployed" >&2; exit 1; }
 npx wrangler versions deploy "$version@100%" --yes
+# In GitHub Actions the next step, the check of the live page, gets the id from here.
+if [ -n "${GITHUB_ENV:-}" ]; then echo "VERSION_ID=$version" >>"$GITHUB_ENV"; fi
