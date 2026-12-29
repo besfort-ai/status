@@ -68,3 +68,33 @@ You can get a message when your Cloudflare account has used 50% and 80% of the f
 
 - `USAGE_ACCOUNT`: your account ID
 - `USAGE_TOKEN`: an API token with only the permission Account Analytics: Read
+
+## Show numbers of your own
+
+The page with all checks can show numbers that a program of yours sends, such as how full a disk is or how much of a monthly allowance is used. Each one gets a bar. Nobody sees them without the sign-in, and they raise no alarm.
+
+1. Run `npx wrangler d1 execute status --remote --file schema.sql` once if your database has no table `extras`.
+2. Make a long random key, in a file that only you can read:
+
+   ```sh
+   (umask 077 && echo "Authorization: Bearer $(openssl rand -hex 32)" > "$HOME/.status-numbers")
+   ```
+
+3. Run `npx wrangler secret put NUMBERS_KEY` and paste the key from that file, which is the part after `Bearer `.
+4. Send a list. `curl` reads the key from the file, so it isn't on the command line, where other programs could see it:
+
+   ```sh
+   curl --header "@$HOME/.status-numbers" \
+     --data '[{ "name": "Backup disk", "used": 0.42 }, { "name": "Mobile data", "used": 0.8, "resets": 1893456000 }]' \
+     https://status.example.com/numbers
+   ```
+
+The list has 0 to 20 entries and at most 8 KB:
+
+- `name`: 1 to 40 characters on one line, each name only once
+- `used`: the used share, from 0 to 1
+- `resets`: when it starts again, in whole seconds since 1970. You can leave it out. The page shows only a time in the future.
+
+Each list replaces the one before, and an empty list removes the section. A list with a mistake is refused, and the one before stays. A wrong key gets the answer "Not found".
+
+Send the list again at least every 30 minutes, also when nothing has changed. Otherwise the page shows the time of the last update, the bars turn grey and the percent loses its color.

@@ -92,8 +92,8 @@ const number = new Intl.NumberFormat('en-US');
 const show = (value: number, bytes?: boolean) =>
   bytes ? `${number.format(Math.round(value / 1e7) / 100)} GB` : number.format(value);
 
-export const share = ({ used, free }: Usage) => (used * 100) / free;
-export const percentUsed = (item: Usage) => (share(item) > 0 && share(item) < 1 ? '<1%' : `${Math.floor(share(item))}%`);
+export const share = ({ used, free }: Pick<Usage, 'used' | 'free'>) => (used * 100) / free;
+export const percentUsed = (item: Pick<Usage, 'used' | 'free'>) => (share(item) > 0 && share(item) < 1 ? '<1%' : `${Math.floor(share(item))}%`);
 export const amount = ({ used, free, bytes }: Usage) => `${show(used, bytes)} of ${show(free, bytes)}`;
 
 /** The id of each possible alarm, with its text when it is due and '' when it is not. */

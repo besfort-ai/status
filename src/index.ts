@@ -3,13 +3,14 @@ import { databaseDown, message, send, type AlarmEnv } from './alarm.ts';
 import { check } from './check.ts';
 import { checksPage } from './checks.ts';
 import { address, maintenance, services, type Service } from './config.ts';
+import { maySend, readNumbers, receive, type NumbersEnv } from './numbers.ts';
 import { page, unavailable } from './page.ts';
 import { results } from './results.ts';
 import { acceptedSince, cleanUp, extra, hasExtra, HOUR, mark, markTold, messages, note, read, save, untold, type Kind, type Outage } from './store.ts';
 import { alarms, UNREAD, usage, type UsageEnv } from './usage.ts';
 import { monday, summary } from './week.ts';
 
-export interface Env extends AlarmEnv, AccessEnv, UsageEnv {
+export interface Env extends AlarmEnv, AccessEnv, UsageEnv, NumbersEnv {
   DB: D1Database;
   /** Services that are checked but not on the public page, as a JSON list in the form of src/config.ts. */
   MORE_SERVICES?: string;
@@ -199,11 +200,12 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
   }
 
   const { all, broken } = watched(env);
-  const [history, sent, items, script] = await Promise.all([
+  const [history, sent, items, script, numbers] = await Promise.all([
     read(env.DB, now), messages(env.DB, 10), env.USAGE_TOKEN ? usage(env, now) : undefined, hasExtra(env.DB).catch(() => false),
+    readNumbers(env.DB),
   ]);
   const found = {
-    history, messages: sent, usage: env.USAGE_TOKEN ? { items } : undefined, services: all, broken, now,
+    history, messages: sent, usage: env.USAGE_TOKEN ? { items } : undefined, numbers, services: all, broken, now,
     shown: services.map(({ id }) => id),
     working: all.map(({ id }) => id).filter((id) => planned(id, now)),
   };
@@ -222,6 +224,8 @@ const CHECKS = ['/checks', '/checks/test', '/checks/results.json', '/checks/extr
 async function answer(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
   if (CHECKS.includes(url.pathname)) return checks(request, env, url);
+  // Without the right key the answer is the one of an unknown address, so nobody can tell whether this is in use.
+  if (url.pathname === '/numbers' && await maySend(request, env)) return receive(request, env.DB);
   if (url.pathname !== '/') return new Response('Not found', { status: 404 });
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 });
 

@@ -11,6 +11,12 @@ export function timeIn(timeZone: string): (seconds: number) => string {
   const local = format(timeZone);
   return (seconds) => local.format(seconds * 1000);
 }
+/** The time of day in one time zone, with the date when it isn't the same day as `now`. */
+export function clockIn(timeZone: string, now: number): (seconds: number) => string {
+  const date = new Intl.DateTimeFormat('en-GB', { dateStyle: 'short', timeZone });
+  const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone });
+  return (seconds) => (date.format(seconds * 1000) === date.format(now * 1000) ? clock.format(seconds * 1000) : timeIn(timeZone)(seconds));
+}
 export const day = (seconds: number) => dayFormat.format(seconds * 1000);
 
 export function duration(seconds: number): string {
