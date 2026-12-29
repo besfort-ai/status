@@ -16,6 +16,8 @@ export interface Maintenance {
   /** Ids of the services it touches. */
   services: string[];
   text: string;
+  /** When you enter it, in UTC. It dates the entry in the feed, which otherwise has the start. */
+  at?: string;
 }
 
 export interface Note {

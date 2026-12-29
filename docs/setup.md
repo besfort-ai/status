@@ -36,8 +36,10 @@ To check something without showing it on the public page, put it into the secret
 Planned maintenance goes into `src/config.ts` too. The service isn't checked in that time, so there is no alarm and the uptime stays as it is. An outage that is still open ends at the start of the maintenance, with one message to your phone. If the service is still down afterwards, a new outage starts:
 
 ```ts
-{ from: '2027-01-31T20:00Z', to: '2027-01-31T22:00Z', services: ['shop'], text: 'New server' }
+{ from: '2027-01-31T20:00Z', to: '2027-01-31T22:00Z', services: ['shop'], text: 'New server', at: '2027-01-28T09:00Z' }
 ```
+
+`at` is optional and says when you entered it. The [feed](#let-people-follow-the-page) dates the maintenance with it, and without it with the start, which some readers can't handle while it is in the future.
 
 After a change in `src/config.ts`, run `npm test` and then `npx wrangler deploy` again.
 
@@ -56,6 +58,12 @@ It is live after a deploy. `npm test` finds a note with a mistake, so run it bef
 - The headline shows only what the checks measured, and a note doesn't change it.
 - The text is plain. HTML in it isn't used, and an address doesn't become a link.
 - A note disappears after 90 days, like the outages.
+
+## Let people follow the page
+
+`/feed.xml` is an Atom feed with what the public page says about outages, your notes and planned maintenance, and "Follow" at the bottom of the page leads to it.
+
+To get it into Microsoft Teams, make a flow in Power Automate that starts with "When a feed item is published" of the [RSS connector](https://learn.microsoft.com/en-us/connectors/rss/), with `https://status.example.com/feed.xml` as the URL, and goes on with "Post message in a chat or channel" of the [Teams connector](https://learn.microsoft.com/en-us/connectors/teams/). Set "Chosen property will be used to determine which items are new" to `UpdatedOn`, so that the end of an outage and a new note are posted too, and expect a message up to half an hour later, because the flow can't look more often than that.
 
 ## Open the page with all checks
 
