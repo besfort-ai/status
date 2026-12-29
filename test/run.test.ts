@@ -1056,3 +1056,97 @@ test('without the database a visitor reads that the status can’t be shown', as
   assert.match(response.headers.get('content-security-policy')!, /default-src 'none'/);
   assert.match(await response.text(), /can’t be shown right now/);
 });
+
+const DOWN = () => new Response('', { status: 503 });
+const work = (from: string, to: string) =>
+  maintenance.push({ from: `2027-01-10T${from}Z`, to: `2027-01-10T${to}Z`, services: ['website'], text: 'Moving' });
+const ENDED = '🔧 Website: planned maintenance since 10 Jan, 12:05 UTC. The outage before it lasted 5 min.';
+const times = async () => (await read(env.DB, START)).outages.map(({ started, ended }) => [started, ended]).reverse();
+const lines = () => sent.map((text) => text.split('\n')[0]);
+
+test('planned maintenance ends an open outage at its start, with one message', async () => {
+  work('12:05', '13:00');
+  answers[website.url] = DOWN;
+  await round(0);
+  await round(6);
+  await round(8);
+  await round(58);
+  assert.equal(sent.length, 2);
+  assert.equal(lines()[1], ENDED);
+  assert.deepEqual(await times(), [[START, START + 300]]);
+  assert.match(page(await read(env.DB, START + 3500), START + 3500), /10 Jan, 12:00 UTC, for 5 min/);
+
+  await round(60);
+  assert.equal(sent.length, 3);
+  assert.match(sent[2]!, /^🔴 Website: down since 10 Jan, 13:00 UTC\./);
+  assert.deepEqual(await times(), [[START, START + 300], [START + 3600, null]]);
+});
+
+test('the weekly summary counts an outage only up to the planned maintenance', async () => {
+  work('12:05', '13:00');
+  answers[website.url] = DOWN;
+  await round(0);
+  await round(6);
+  answers[website.url] = good(website.word);
+  await run(env, MONDAY, 0);
+  assert.match(sent.at(-1)!, /^Website: down once, 5 min in total\.$/m);
+});
+
+test('an outage whose start did not reach the phone gets only the line about the maintenance', async () => {
+  work('12:05', '13:00');
+  answers[website.url] = DOWN;
+  phone = false;
+  await round(0);
+  phone = true;
+  await round(6);
+  await round(8);
+  assert.deepEqual(lines(), [ENDED]);
+});
+
+test('planned maintenance that is over before the next check still ends the outage', async () => {
+  work('12:05', '12:06');
+  answers[website.url] = DOWN;
+  await round(0);
+  await round(8);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1]!.split('\n').slice(0, 2), [ENDED, '🔴 Website: down since 10 Jan, 12:08 UTC. Answered with error 503.']);
+  assert.deepEqual(await times(), [[START, START + 300], [START + 480, null]]);
+});
+
+test('planned maintenance entered after its start does not end an outage before it began', async () => {
+  answers[website.url] = DOWN;
+  await round(10);
+  work('12:05', '13:00');
+  await round(12);
+  assert.deepEqual(await times(), [[START + 600, START + 600]]);
+  assert.match(sent[1]!, /^🔧 Website: planned maintenance since 10 Jan, 12:05 UTC\./);
+});
+
+test('one lost write at the start of planned maintenance is not an alarm', async () => {
+  work('12:05', '13:00');
+  answers[website.url] = DOWN;
+  await round(0);
+  failing(1, /^UPDATE outages SET ended/);
+  await round(6);
+  assert.deepEqual(lines().slice(1), [ENDED]);
+});
+
+for (const [when, back] of [['during', 20], ['after', 70]] as const) {
+  test(`an outage ends at the start of the maintenance when the database can be written again ${when} it`, async () => {
+    const at = location();
+    work('12:05', '13:00');
+    answers[website.url] = DOWN;
+    await at(0);
+    const works = env.DB;
+    failing(Infinity, WRITES);
+    await at(6);
+    assert.equal(about(/Database: not working\./).length, 1);
+    assert.equal(about(/🔧/).length, 0);
+    env.DB = works;
+    answers[website.url] = good(website.word);
+    await at(back);
+    assert.equal(about(/🔧 Website: .* lasted 5 min\./).length, 1);
+    assert.equal(about(/back after/).length, 0);
+    assert.deepEqual(await times(), [[START, START + 300]]);
+  });
+}

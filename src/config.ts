@@ -30,5 +30,8 @@ export const services: Service[] = [
   { id: 'website', name: 'Website', url: 'https://besfort.ai/', word: 'Besfort' },
 ];
 
-/** Planned work. The services aren't checked in this time, so nothing counts and no alarm goes out. */
+/**
+ * Planned work. The services aren't checked in this time, so nothing counts and no alarm goes out.
+ * An outage that is still open ends when the work starts.
+ */
 export const maintenance: Maintenance[] = [];
