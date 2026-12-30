@@ -3,15 +3,15 @@ import { databaseDown, message } from './alarm.ts';
 import { check } from './check.ts';
 import { checksPage } from './checks.ts';
 import { address, expiries, maintenance, services, type Service } from './config.ts';
-import { expiryWarnings } from './expiry.ts';
+import { expiryWarnings, isGone } from './expiry.ts';
 import { feed } from './feed.ts';
 import { maySend, readNumbers, receive, type NumbersEnv } from './numbers.ts';
 import { page, unavailable } from './page.ts';
 import { plannedAt } from './planned.ts';
 import { results } from './results.ts';
 import { status, unknownStatus } from './status.ts';
-import { cleanUp, DAY, endAtMaintenance, extra, hasExtra, HOUR, mark, markTold, messages, note, read, save, statesSince, untold, type Outage } from './store.ts';
-import { alarms, UNREAD, usage, type UsageEnv } from './usage.ts';
+import { cleanUp, DAY, endAtMaintenance, extra, hasExtra, HOUR, inTime, mark, markTold, messages, note, read, save, statesSince, untold, type Outage } from './store.ts';
+import { alarms, isUsage, UNREAD, usage, type UsageEnv } from './usage.ts';
 import { outcome, told, waits, waysOf, type Note, type Way, type WaysEnv } from './ways.ts';
 import { monday, summary } from './week.ts';
 
@@ -41,6 +41,11 @@ const FAILED = { ...PUBLIC, 'cache-control': 'no-store', 'retry-after': '120' };
 const DATA = { 'content-type': 'application/json; charset=utf-8', 'access-control-allow-origin': '*' };
 
 const seconds = () => Math.floor(Date.now() / 1000);
+
+/** How long somebody who looks at a page waits for the database, in milliseconds. */
+const VISIT = 10_000;
+/** How long a round waits for it. D1 itself gives up a query after 30 seconds. */
+const PATIENCE = 30_000;
 
 export const planned = (id: string, now: number) => !!plannedAt(id, now);
 
@@ -75,35 +80,43 @@ function watched({ MORE_SERVICES }: Env): { all: Service[]; broken: boolean } {
   return { all: services, broken: true };
 }
 
-/** Sends a message on these ways at the same time and writes down which of them accepted it. */
-async function tell(env: Env, kind: Note['kind'], text: string, now: number, ways = waysOf(env)): Promise<Way[]> {
+/** Sends a message on these ways at the same time and writes down which of them accepted it. `noted` says whether that worked. */
+async function tell(env: Env, kind: Note['kind'], text: string, now: number, ways = waysOf(env)): Promise<{ by: Way[]; noted: boolean }> {
   const answers = await Promise.all(ways.map((way) => way.send(env, { kind, text, time: now })));
   const by = ways.filter((_, index) => answers[index]);
   const set = waysOf(env);
   try {
-    await note(env.DB, { sent: now, kind: kind === 'back' ? 'alarm' : kind, text, accepted: outcome(set, ways, by) }, ways.length < set.length);
+    await inTime(note(env.DB, { sent: now, kind: kind === 'back' ? 'alarm' : kind, text, accepted: outcome(set, ways, by) }, ways.length < set.length), VISIT);
+    return { by, noted: true };
   } catch (error) {
     console.error('Message not written down', error);
+    return { by, noted: false };
   }
-  return by;
 }
 
 /** Warns before a free amount at Cloudflare is used up. Without USAGE_TOKEN nothing is read. */
 async function watchUsage(env: Env, now: number, reading: () => ReturnType<typeof usage>): Promise<void> {
   if (!env.USAGE_TOKEN) return;
-  const items = await reading();
-  await env.DB.batch(alarms(items).map(([id, text]) => mark(env.DB, id, text, now)));
+  await env.DB.batch(alarms(await reading()).map(([id, text]) => mark(env.DB, id, text, now)));
 }
 
-/** D1 tries only reads again by itself. */
+/**
+ * D1 tries only reads again by itself. The first try can have worked although its answer was lost,
+ * so what is written here has to be the same after the second one.
+ */
 async function twice<T>(write: () => Promise<T>, pause = 10_000): Promise<T> {
   try {
-    return await write();
+    return await inTime(write(), PATIENCE);
   } catch {
     await new Promise((resolve) => setTimeout(resolve, pause));
-    return write();
+    return inTime(write(), PATIENCE);
   }
 }
+
+/** Whether the cache of this Cloudflare location remembers it. */
+const remembered = (what: string) => caches.default.match(new Request(what)).then((found) => !!found, () => false);
+const remember = (what: string, age: number) =>
+  caches.default.put(new Request(what), new Response('told', { headers: { 'cache-control': `max-age=${age}` } })).catch(() => undefined);
 
 /**
  * Tells at once when something else goes down, and otherwise once an hour from each Cloudflare location.
@@ -112,11 +125,9 @@ async function twice<T>(write: () => Promise<T>, pause = 10_000): Promise<T> {
 async function tellWithoutDatabase(env: Env, down: string[], now: number): Promise<void> {
   const text = databaseDown(down);
   await Promise.all(waysOf(env).map(async (way) => {
-    const told = new Request(`${address}/database-down/${way.id}?${encodeURIComponent(down.join())}`);
-    if (await caches.default.match(told).catch(() => undefined)) return;
-    if (await way.send(env, { kind: 'alarm', text, time: now })) {
-      await caches.default.put(told, new Response('told', { headers: { 'cache-control': 'max-age=3600' } })).catch(() => undefined);
-    }
+    const told = `${address}/database-down/${way.id}?${encodeURIComponent(down.join())}`;
+    if (await remembered(told)) return;
+    if (await way.send(env, { kind: 'alarm', text, time: now })) await remember(told, HOUR);
   }));
 }
 
@@ -171,7 +182,7 @@ async function tellNews(env: Env, found: Outage[], all: Service[], now: number, 
     lists.set(text, { fresh, ways: [...lists.get(text)?.ways ?? [], way] });
   }
   const accepted = (await Promise.all([...lists].map(async ([text, { fresh, ways }]) => {
-    const by = await tell(env, fresh.some(({ ended }) => ended === null) ? 'alarm' : 'back', text, now, ways);
+    const { by } = await tell(env, fresh.some(({ ended }) => ended === null) ? 'alarm' : 'back', text, now, ways);
     return by.flatMap((way) => fresh.map((outage): [Way, Outage] => [way, outage]));
   }))).flat();
 
@@ -182,19 +193,19 @@ async function tellNews(env: Env, found: Outage[], all: Service[], now: number, 
     const closed = told(outage.told_down, ways, []) !== outage.told_down || told(outage.told_up, ways, []) !== outage.told_up;
     if (closed && !by.has(outage)) by.set(outage, []);
   }
-  let remember = writeFailed;
+  let keep = writeFailed;
   try {
     // D1 allows a limited number of statements in a round. The rest is marked with the next one.
-    await markTold(env.DB, [...by].slice(0, LINES).map(([outage, by]) => ({
+    await inTime(markTold(env.DB, [...by].slice(0, LINES).map(([outage, by]) => ({
       ...outage,
       told_down: told(outage.told_down, ways, by),
       told_up: outage.ended === null ? 0 : told(outage.told_up, ways, by),
-    })));
+    }))), PATIENCE);
   } catch (error) {
     console.error('Not marked as told', error);
-    remember = true;
+    keep = true;
   }
-  if (!remember || !accepted.length) return;
+  if (!keep || !accepted.length) return;
   for (const [way, outage] of accepted) here.set(newsKey(way, outage), now);
   await caches.default.put(new Request(TOLD), Response.json([...here], { headers: { 'cache-control': `max-age=${2 * HOUR}` } })).catch(() => undefined);
 }
@@ -205,13 +216,17 @@ export async function run(env: Env, now: number, pause?: number): Promise<void> 
   const due = all.filter(({ id }) => !planned(id, now));
   const paused = all.filter(({ id }) => planned(id, now));
   const down: string[] = [];
+  /** What is not wrong in this round, or in planned maintenance. When that can't be written, its outage still looks open. */
+  const over = new Set(paused.map(({ id }) => id));
+  if (!broken) over.add('MORE_SERVICES');
   // Read at most once a round, and only when something needs it.
   let asked: ReturnType<typeof usage> | undefined;
   const reading = () => (asked ??= usage(env, now));
   const saved = await Promise.allSettled([
     ...due.map(async (service) => {
       const result = await check(service, pause);
-      if (!result.up) down.push(service.name);
+      if (result.up) over.add(service.id);
+      else down.push(service.name);
       await twice(() => save(env.DB, service.id, result, now, endings(env.DB, service.id, now)), pause);
     }),
     ...paused.map(({ id }) => twice(() => env.DB.batch(endings(env.DB, id, now)), pause)),
@@ -223,19 +238,35 @@ export async function run(env: Env, now: number, pause?: number): Promise<void> 
   for (const result of saved) if (result.status === 'rejected') console.error('Not written down', result.reason);
 
   const writeFailed = saved.some(({ status }) => status === 'rejected');
-  const news = await untold(env.DB, now).catch(() => undefined);
-  if (news) await tellNews(env, news, all, now, writeFailed);
-  // The weekly summary and the cleaning up need a database that can be read and written.
-  if (!news || writeFailed) return tellWithoutDatabase(env, down.sort(), now);
+  const news = await inTime(untold(env.DB, now), PATIENCE).catch(() => undefined);
+  const goesOn = (outage: Outage) => outage.ended === null && isUsage(outage);
+  // Most rounds don't read the free amounts. One with such an alarm to tell does, because it can be over without its end
+  // being written. While they can't be read, only that is told, and an alarm about an amount waits.
+  const raised = new Map(env.USAGE_TOKEN && news?.some(goesOn) ? alarms(await reading()) : []);
+  // What is over waits until its end is written, and is told with it then.
+  const isTrue = (outage: Outage) => outage.ended !== null
+    || (goesOn(outage) ? !!raised.get(outage.service) : !(over.has(outage.service) || isGone(outage, expiries)));
+  if (news) await tellNews(env, news.filter(isTrue), all, now, writeFailed);
+  if (!news || writeFailed) await tellWithoutDatabase(env, down.sort(), now);
+  // The weekly summary needs a database that can be read and written.
+  else await tellWeek(env, now, async () => summary(await read(env.DB, now), all, broken, now, env.USAGE_TOKEN ? { items: await reading() } : undefined));
 
+  // Also when a write failed: a full database gets room again only this way.
+  if (now % DAY < 120) await cleanUp(env.DB, now).catch((error) => console.error('Old results not deleted', error));
+}
+
+/** Sends the weekly summary on each way that didn't accept it yet. When that can't be noted, the cache remembers it. */
+async function tellWeek(env: Env, now: number, text: () => Promise<string>): Promise<void> {
   const start = monday(now);
-  const states = start === undefined ? [] : await statesSince(env.DB, 'week', start);
-  const missed = start === undefined ? [] : waysOf(env).filter((way) => states.every((state) => waits(state, way)));
-  if (missed.length) {
-    await tell(env, 'week', summary(await read(env.DB, now), all, broken, now, env.USAGE_TOKEN ? { items: await reading() } : undefined), now, missed);
-  }
-
-  if (now % 86400 < 120) await cleanUp(env.DB, now);
+  if (start === undefined) return;
+  const states = await statesSince(env.DB, 'week', start);
+  const waiting = waysOf(env).filter((way) => states.every((state) => waits(state, way)));
+  const key = ({ id }: Way) => `${address}/week/${start}/${id}`;
+  const told = await Promise.all(waiting.map((way) => remembered(key(way))));
+  const missed = waiting.filter((_, index) => !told[index]);
+  if (!missed.length) return;
+  const { by, noted } = await tell(env, 'week', await text(), now, missed);
+  if (!noted) await Promise.all(by.map((way) => remember(key(way), DAY)));
 }
 
 /** The pages behind the sign-in. Without a valid one the answer is "Not found". */
@@ -247,7 +278,7 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
     // Only the button on our own page counts, not a form on another website.
     if (request.method !== 'POST' || request.headers.get('origin') !== url.origin) return new Response(null, { status: 403 });
     const ways = waysOf(env);
-    const by = await tell(env, 'test', `🔔 Test. Alarms ${env.WEBHOOK_URL ? 'arrive here' : 'reach this phone'}.`, now);
+    const { by } = await tell(env, 'test', `🔔 Test. Alarms ${env.WEBHOOK_URL ? 'arrive here' : 'reach this phone'}.`, now);
     const answer = {
       accepted: by.length === ways.length,
       ...(env.WEBHOOK_URL && { ways: ways.map((way) => ({ name: way.name, accepted: by.includes(way) })) }),
@@ -257,7 +288,7 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
   }
 
   if (url.pathname === '/checks/extra.js') {
-    const body = await extra(env.DB);
+    const body = await inTime(extra(env.DB), VISIT);
     return body === undefined
       ? new Response('Not found', { status: 404, headers: { 'cache-control': 'no-store' } })
       : new Response(body, { headers: { ...PRIVATE, 'content-type': 'text/javascript; charset=utf-8' } });
@@ -265,8 +296,8 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
 
   const { all, broken } = watched(env);
   const [history, sent, items, script, numbers] = await Promise.all([
-    read(env.DB, now), messages(env.DB, 10), env.USAGE_TOKEN ? usage(env, now) : undefined, hasExtra(env.DB).catch(() => false),
-    readNumbers(env.DB),
+    inTime(read(env.DB, now), VISIT), inTime(messages(env.DB, 10), VISIT), env.USAGE_TOKEN ? usage(env, now) : undefined,
+    inTime(hasExtra(env.DB), VISIT).catch(() => false), inTime(readNumbers(env.DB), VISIT).catch(() => undefined),
   ]);
   const found = {
     history, messages: sent, ways: waysOf(env), usage: env.USAGE_TOKEN ? { items } : undefined, numbers, services: all, broken, now, expiries,
@@ -306,8 +337,10 @@ async function answer(request: Request, env: Env, ctx: ExecutionContext): Promis
   const key = new Request(url.pathname === '/' ? address : `${address}${url.pathname}`);
   let response = await caches.default.match(key);
   if (!response) {
-    response = new Response(await kind.body(env.DB, seconds()), { headers });
-    ctx.waitUntil(caches.default.put(key, response.clone()));
+    const body = kind.body(env.DB, seconds());
+    // One that comes too late for this visitor is kept as well, so with a slow database the next one gets it.
+    ctx.waitUntil(body.then((text) => caches.default.put(key, new Response(text, { headers }))).catch(() => undefined));
+    response = new Response(await inTime(body, VISIT), { headers });
   }
   // The cache can hand back a longer cache-control, and then a browser would keep the page for hours.
   // The version is that of the Worker that answers, not of the one that made a page kept in the cache.

@@ -32,6 +32,10 @@ export function expiryWarnings(db: D1Database, list: Expiry[], now: number): D1P
 
 export const isExpiry = ({ service }: Outage) => service.startsWith(PREFIX);
 
+/** Whether this is a warning about a date that is no longer in the list, because deleting it failed. */
+export const isGone = (outage: Outage, list: Expiry[]) =>
+  isExpiry(outage) && !list.some(({ what, on }) => outage.service.endsWith(`/${on}/${what}`));
+
 /** The line in the message. It counts the days when it is sent, which can be later than the day it was due. */
 export function expiryLine({ service, reason }: Outage, now: number): string {
   const on = service.split('/')[2]!;
