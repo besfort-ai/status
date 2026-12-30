@@ -51,16 +51,37 @@ export interface Message {
   accepted: number;
 }
 
+/** Waits this many milliseconds for the database. No answer until then counts as an error, also when one still comes. */
+export async function inTime<T>(answer: Promise<T>, limit: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`The database gave no answer in ${limit / 1000} seconds`)), limit);
+  });
+  try {
+    return await Promise.race([answer, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** A check counts once: not again when it is there already, and not when a newer one is. */
 const slot = (table: 'hours' | 'days', column: 'hour' | 'day') =>
-  `INSERT INTO ${table} (service, ${column}, checks, good, ms) VALUES (?1, ?2, 1, ?3, ?4)
+  `INSERT INTO ${table} (service, ${column}, checks, good, ms) SELECT ?1, ?2, 1, ?3, ?4
+   WHERE NOT EXISTS (SELECT 1 FROM services WHERE id = ?1 AND checked >= ?5)
    ON CONFLICT DO UPDATE SET checks = checks + 1, good = good + excluded.good, ms = ms + excluded.ms`;
 
-/** A service with a reason gets one open outage. Without a reason the open one ends. */
+/**
+ * A service with a reason gets one open outage. Without a reason the open one ends.
+ * A slow database can write a round after the next one. Then an outage that the newer check didn't find any more
+ * ends there, and a good check ends nothing.
+ */
 export const mark = (db: D1Database, id: string, reason: string, now: number) =>
   reason
-    ? db.prepare(`INSERT INTO outages (service, started, reason) SELECT ?1, ?2, ?3
-        WHERE NOT EXISTS (SELECT 1 FROM outages WHERE service = ?1 AND ended IS NULL)`).bind(id, now, reason)
-    : db.prepare('UPDATE outages SET ended = ?2 WHERE service = ?1 AND ended IS NULL').bind(id, now);
+    ? db.prepare(`INSERT INTO outages (service, started, ended, reason)
+        SELECT ?1, ?2, (SELECT checked FROM services WHERE id = ?1 AND checked > ?2 AND up = 1), ?3
+        WHERE NOT EXISTS (SELECT 1 FROM outages WHERE service = ?1 AND (ended IS NULL OR ended > ?2 OR started = ?2))`).bind(id, now, reason)
+    : db.prepare(`UPDATE outages SET ended = ?2 WHERE service = ?1 AND ended IS NULL AND started < ?2
+        AND NOT EXISTS (SELECT 1 FROM services WHERE id = ?1 AND checked > ?2)`).bind(id, now);
 
 /**
  * An outage that is open when planned maintenance starts ends there, so the maintenance doesn't count.
@@ -69,16 +90,17 @@ export const mark = (db: D1Database, id: string, reason: string, now: number) =>
 export const endAtMaintenance = (db: D1Database, id: string, from: number, to: number) =>
   db.prepare('UPDATE outages SET ended = MAX(started, ?2) WHERE service = ?1 AND ended IS NULL AND started < ?3').bind(id, from, to);
 
-/** Writes one check. What is in `first` is written before it, all or nothing. */
+/** Writes one check. What is in `first` is written before it, all or nothing. Writing it again changes nothing. */
 export async function save(db: D1Database, id: string, result: Result, now: number, first: D1PreparedStatement[] = []): Promise<void> {
   const up = result.up ? 1 : 0;
   const ms = result.up ? result.ms : 0;
   await db.batch([
     ...first,
-    db.prepare('INSERT OR REPLACE INTO services (id, checked, up, reason, ms) VALUES (?1, ?2, ?3, ?4, ?5)')
-      .bind(id, now, up, result.reason, result.ms),
-    db.prepare(slot('hours', 'hour')).bind(id, now - (now % HOUR), up, ms),
-    db.prepare(slot('days', 'day')).bind(id, now - (now % DAY), up, ms),
+    // These two look at the last check, so they come before it is replaced.
+    db.prepare(slot('hours', 'hour')).bind(id, now - (now % HOUR), up, ms, now),
+    db.prepare(slot('days', 'day')).bind(id, now - (now % DAY), up, ms, now),
+    db.prepare(`INSERT OR REPLACE INTO services (id, checked, up, reason, ms) SELECT ?1, ?2, ?3, ?4, ?5
+      WHERE NOT EXISTS (SELECT 1 FROM services WHERE id = ?1 AND checked > ?2)`).bind(id, now, up, result.reason, result.ms),
     mark(db, id, result.reason, now),
   ]);
 }
