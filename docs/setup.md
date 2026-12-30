@@ -165,7 +165,7 @@ The Worker itself has no hardcoded limit on the number of services. How many it 
 - [Subrequests in one run](https://developers.cloudflare.com/workers/platform/limits/), with up to three visits to each service.
 - [D1 rows written per day](https://developers.cloudflare.com/d1/platform/pricing/).
 
-**On the Free plan, six services are a safe number**, counting `src/config.ts` and `MORE_SERVICES` together. With six, the round with the weekly summary and the free amounts needs 48 queries, and with seven it needs 52. An alarm in that same round can still take six over the limit. Results and alarms are written first, so then it is the summary that can come later or be missing from the messages on `/checks`. With many more services, results and alarms fail too. `npm test` reports more than six entries in `src/config.ts`, but it can't see `MORE_SERVICES`.
+**On the Free plan, six services are a safe number**, counting `src/config.ts` and `MORE_SERVICES` together. With six, the round with the weekly summary and the free amounts needs 48 queries, and with seven it needs 52. An alarm in that same round can still take six over the limit. Results and alarms are written first, so then it is the summary that can be delayed or missing from the messages on `/checks`. With many more services, results and alarms fail too. `npm test` reports more than six entries in `src/config.ts`, but it can't see `MORE_SERVICES`.
 
 Planned maintenance goes into `src/config.ts` too. The service isn't checked in that time, so there is no alarm and the uptime stays as it is. An outage that is still open ends at the start of the maintenance, with one message to you. If the service is still down afterwards, a new outage starts:
 
