@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { timingSafeEqual } from 'node:crypto';
 import { before, beforeEach, test } from 'node:test';
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey } from 'jose';
-import { expiries, maintenance, notes, services } from '../src/config.ts';
+import { expiries, maintenance, name, notes, services } from '../src/config.ts';
 import worker, { planned, run, type Env } from '../src/index.ts';
-import { page } from '../src/page.ts';
+import { page, unavailable } from '../src/page.ts';
 import { status } from '../src/status.ts';
 import { messages, note, read } from '../src/store.ts';
 import { percent } from '../src/words.ts';
@@ -1338,4 +1338,13 @@ test('the dates stand on the page with all checks, and nowhere in public', async
   for (const path of ['/', '/status.json', '/feed.xml']) {
     assert.doesNotMatch(await (await visit(path)).text(), /Deploy key|Old key|Domain &|expiry/, path);
   }
+});
+
+test('tab titles join their parts with a hyphen', async () => {
+  await round(0);
+  const title = (html: string) => /<title>(.*?)<\/title>/.exec(html)![1];
+  assert.equal(title(page(await read(env.DB, START), START)), `All systems operational - ${name} status`);
+  assert.equal(title(unavailable()), `Status unavailable - ${name} status`);
+  // The heading there depends on the time of the visit.
+  assert.match(title(await (await visit('/checks', { jwt: await token() })).text())!, new RegExp(`^[^·]+ - ${name} checks$`));
 });

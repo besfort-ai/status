@@ -155,7 +155,6 @@ footer a:hover { color: var(--ink); text-decoration-color: var(--lime-line); }
   .logo { width: 64px; margin-bottom: 64px; }
   main { padding-inline: 24px; }
   footer { padding-inline: 24px; }
-  table { width: auto; }
   th, td { min-width: 100px; padding-right: 24px; }
   td { font-size: 1.0625rem; }
 }
