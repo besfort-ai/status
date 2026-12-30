@@ -67,6 +67,49 @@ It is live after a deploy. `npm test` finds a note with a mistake, so run it bef
 
 To get it into Microsoft Teams, make a flow in Power Automate that starts with "When a feed item is published" of the [RSS connector](https://learn.microsoft.com/en-us/connectors/rss/), with `https://status.example.com/feed.xml` as the URL, and goes on with "Post message in a chat or channel" of the [Teams connector](https://learn.microsoft.com/en-us/connectors/teams/). Set "Chosen property will be used to determine which items are new" to `UpdatedOn`, so that the end of an outage and a new note are posted too, and expect a message up to half an hour later, because the flow can't look more often than that.
 
+## Read the status from another program
+
+`/status.json` has what the public page says now, as data. Any website can read it, it sets no cookie, and like the page it is up to a minute old:
+
+```json
+{
+  "version": 1,
+  "status": "outage",
+  "headline": "Shop outage",
+  "lastCheck": "2027-01-31T20:14:00Z",
+  "services": [
+    { "id": "website", "name": "Website", "status": "operational", "uptime90Days": 100, "uptimeSince": "2026-11-03" },
+    { "id": "shop", "name": "Shop", "status": "outage", "uptime90Days": 99.95, "uptimeSince": "2026-11-03" }
+  ],
+  "outages": [{ "service": "shop", "started": "2027-01-31T20:06:00Z" }],
+  "maintenance": [
+    { "services": ["website"], "from": "2027-02-03T20:00:00Z", "to": "2027-02-03T22:00:00Z", "text": "New server" }
+  ]
+}
+```
+
+`status` is one of these words, for the whole page and for each service:
+
+| Word | For a service | For the whole page |
+| --- | --- | --- |
+| `operational` | The last check was good. | All services are operational. |
+| `outage` | The service is down. | At least one service is down. |
+| `maintenance` | Planned maintenance is going on. | No service is down or unknown, and at least one is in maintenance. |
+| `unknown` | There was no check for 10 minutes, or none yet. | No service is down, and at least one is unknown. |
+
+- `headline` is the headline of the page. It is meant for people, so let your program decide by `status`.
+- `uptime90Days` is the percent of good checks in the last 90 days, rounded down. `uptimeSince` is the first day it counts. Both are `null` without a check.
+- `outages` has the outages that go on now. `maintenance` has what is planned or going on.
+- All times are in UTC. `lastCheck` is `null` before the first check.
+
+When the results can't be read, the answer has the HTTP status 503 and only this, without services or outages:
+
+```json
+{ "version": 1, "status": "unknown", "headline": "Status unavailable" }
+```
+
+A program should also treat no answer as `unknown`.
+
 ## Open the page with all checks
 
 `/checks` shows every service with its response times, the reason for each outage and the messages to your phone. It also shows when the checks have stopped, and has a button that sends a test message. Until you set up the sign-in, it answers "Not found":

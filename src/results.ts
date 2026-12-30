@@ -3,12 +3,13 @@ import { recent, STALE, stateOf, sum, type State } from './layout.ts';
 import type { Numbers } from './numbers.ts';
 import type { History, Message, Slot } from './store.ts';
 import { isUsage, type Usage } from './usage.ts';
+import { rounded } from './words.ts';
 
 const iso = (seconds: number) => new Date(seconds * 1000).toISOString();
 const day = (seconds: number) => iso(seconds).slice(0, 10);
 
 /** Rounded down like on the pages, so 100 only stands where no check failed. Null without a check. */
-const uptime = (good: number, checks: number) => (checks ? Math.floor((good * 10_000) / checks) / 100 : null);
+const uptime = (good: number, checks: number) => (checks ? rounded(good, checks) : null);
 const average = (ms: number, good: number) => (good ? Math.round(ms / good) : null);
 const span = (slots: Slot[]) => ({
   checks: sum(slots, 'checks'),

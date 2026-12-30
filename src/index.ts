@@ -8,6 +8,7 @@ import { maySend, readNumbers, receive, type NumbersEnv } from './numbers.ts';
 import { page, unavailable } from './page.ts';
 import { plannedAt } from './planned.ts';
 import { results } from './results.ts';
+import { status, unknownStatus } from './status.ts';
 import { acceptedSince, cleanUp, DAY, endAtMaintenance, extra, hasExtra, HOUR, mark, markTold, messages, note, read, save, untold, type Kind, type Outage } from './store.ts';
 import { alarms, UNREAD, usage, type UsageEnv } from './usage.ts';
 import { monday, summary } from './week.ts';
@@ -34,6 +35,8 @@ const PRIVATE = {
 };
 
 const FAILED = { ...PUBLIC, 'cache-control': 'no-store', 'retry-after': '120' };
+/** Other websites may read the data. */
+const DATA = { 'content-type': 'application/json; charset=utf-8', 'access-control-allow-origin': '*' };
 
 const seconds = () => Math.floor(Date.now() / 1000);
 
@@ -238,22 +241,28 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
 /** The addresses behind the sign-in. */
 const CHECKS = ['/checks', '/checks/test', '/checks/results.json', '/checks/extra.js'];
 
+/** The public addresses that are made from the database. */
+const PAGES: Record<string, { headers: Record<string, string>; body: (db: D1Database, now: number) => Promise<string> }> = {
+  '/': { headers: {}, body: async (db, now) => page(await read(db, now), now) },
+  '/feed.xml': { headers: { 'content-type': 'application/atom+xml; charset=utf-8' }, body: feed },
+  '/status.json': { headers: DATA, body: async (db, now) => status(await read(db, now), now) },
+};
+
 async function answer(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
   if (CHECKS.includes(url.pathname)) return checks(request, env, url);
   // Without the right key the answer is the one of an unknown address, so nobody can tell whether this is in use.
   if (url.pathname === '/numbers' && await maySend(request, env)) return receive(request, env.DB);
-  const followed = url.pathname === '/feed.xml';
-  if (url.pathname !== '/' && !followed) return new Response('Not found', { status: 404 });
-  if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 });
+  const kind = PAGES[url.pathname];
+  if (!kind) return new Response('Not found', { status: 404 });
+  const headers = { ...PUBLIC, ...kind.headers };
+  if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405, headers: url.pathname === '/status.json' ? DATA : {} });
 
-  // Each Cloudflare location keeps the page and the feed for a minute, so many visitors need few reads from the database.
-  const key = new Request(followed ? `${address}/feed.xml` : address);
-  const headers = followed ? { ...PUBLIC, 'content-type': 'application/atom+xml; charset=utf-8' } : PUBLIC;
+  // Each Cloudflare location keeps each of them for a minute, so many visitors need few reads from the database.
+  const key = new Request(url.pathname === '/' ? address : `${address}${url.pathname}`);
   let response = await caches.default.match(key);
   if (!response) {
-    const now = seconds();
-    response = new Response(followed ? await feed(env.DB, now) : page(await read(env.DB, now), now), { headers });
+    response = new Response(await kind.body(env.DB, seconds()), { headers });
     ctx.waitUntil(caches.default.put(key, response.clone()));
   }
   // The cache can hand back a longer cache-control, and then a browser would keep the page for hours.
@@ -272,6 +281,7 @@ export default {
       return await answer(request, env, ctx);
     } catch (error) {
       console.error('Page not shown', error);
+      if (new URL(request.url).pathname === '/status.json') return new Response(unknownStatus(), { status: 503, headers: { ...FAILED, ...DATA } });
       return new Response(unavailable(), { status: 503, headers: FAILED });
     }
   },
