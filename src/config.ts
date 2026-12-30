@@ -3,20 +3,21 @@ export interface Service {
   id: string;
   /** Name on the page and in the alarm. */
   name: string;
-  /** Address to check. */
+  /** Address to check. It has to start with https://. */
   url: string;
   /** Text that has to be in the answer. An answer without it counts as down. */
   word?: string;
 }
 
 export interface Maintenance {
-  /** Start and end, such as 2027-01-31T20:00Z. */
+  /** Start and end in UTC, exactly in the form 2027-01-31T20:00Z. Maintenance of one service can't overlap. */
   from: string;
   to: string;
-  /** Ids of the services it touches. */
+  /** Ids of the services it touches. They have to be in the list below, not only in MORE_SERVICES. */
   services: string[];
+  /** What the work is, with at most 500 characters. */
   text: string;
-  /** When you enter it, in UTC. It dates the entry in the feed, which otherwise has the start. */
+  /** When you enter it, in the same form. It dates the entry in the feed, which otherwise has the start. */
   at?: string;
 }
 

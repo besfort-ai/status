@@ -3,6 +3,7 @@ import { beforeEach, test } from 'node:test';
 import { maintenance, notes, services, type Note, type Service } from '../src/config.ts';
 import { page } from '../src/page.ts';
 import type { Outage } from '../src/store.ts';
+import { isTime } from './time.ts';
 
 /** What src/config.ts really holds. The hook below empties the lists before every test, also before the first one. */
 const configured = structuredClone({ notes, services });
@@ -12,12 +13,11 @@ const LONGEST = 500;
 /** What is wrong with the notes, one line for each mistake. */
 function mistakes(list: Note[], known: Service[], now: number): string[] {
   return list.flatMap(({ at, services: ids, text }, index) => {
-    const date = new Date(at);
-    const real = /^\d{4}-\d\d-\d\dT\d\d:\d\dZ$/.test(at) && !Number.isNaN(date.getTime()) && date.toISOString().startsWith(at.slice(0, -1));
+    const real = isTime(at);
     const unknown = ids.filter((id) => !known.some((service) => service.id === id));
     return [
       ...(real ? [] : [`the time "${at}" is not like 2027-01-31T20:15Z`]),
-      ...(real && date.getTime() > now ? [`the time ${at} is in the future. It has to be in UTC`] : []),
+      ...(real && Date.parse(at) > now ? [`the time ${at} is in the future. It has to be in UTC`] : []),
       ...(ids.length ? [] : ['it names no service']),
       ...unknown.map((id) => `"${id}" is not the id of a service on the public page`),
       ...(text.trim() ? [] : ['the text is empty']),

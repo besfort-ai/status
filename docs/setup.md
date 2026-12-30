@@ -41,6 +41,8 @@ Planned maintenance goes into `src/config.ts` too. The service isn't checked in 
 
 `at` is optional and says when you entered it. The [feed](#let-people-follow-the-page) dates the maintenance with it, and without it with the start, which some readers can't handle while it is in the future.
 
+`npm test` also finds mistakes in `services` and `maintenance`, such as an id used twice, an address that doesn't start with `https://`, a time that isn't exactly in the form above, overlapping maintenance of one service or a text with more than 500 characters. It reads only `src/config.ts`, so maintenance can't name a service that is only in `MORE_SERVICES`.
+
 After a change in `src/config.ts`, run `npm test` and then `npx wrangler deploy` again.
 
 ## Tell visitors what is going on
