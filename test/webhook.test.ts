@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { before, beforeEach, test } from 'node:test';
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey } from 'jose';
-import { maintenance, notes, services } from '../src/config.ts';
+import { expiries, maintenance, notes, services } from '../src/config.ts';
 import worker, { run, type Env } from '../src/index.ts';
 import { read } from '../src/store.ts';
 import { database } from './d1.ts';
@@ -48,6 +48,7 @@ beforeEach(() => {
   services.splice(0, services.length, website, shop);
   maintenance.length = 0;
   notes.length = 0;
+  expiries.length = 0;
   down = new Set();
   telegram = [];
   posts = [];
