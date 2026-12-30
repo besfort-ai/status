@@ -14,7 +14,7 @@ Ours is live at [status.besfort.ai](https://status.besfort.ai).
 
 ## Make it yours
 
-You need Node.js 26 or newer and a Cloudflare account with your domain in it. For the messages you also need Telegram.
+You need Node.js 26 or newer and a Cloudflare account with your domain in it. For the messages you also need Telegram or [an address of your own](docs/setup.md#send-the-messages-to-your-own-address).
 
 1. Copy this repo and run `npm install`.
 2. Put your name, address, description, links and services in [`src/config.ts`](src/config.ts).

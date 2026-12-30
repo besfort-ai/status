@@ -1,5 +1,5 @@
 import { signedIn, type AccessEnv } from './access.ts';
-import { databaseDown, message, send, type AlarmEnv } from './alarm.ts';
+import { databaseDown, message } from './alarm.ts';
 import { check } from './check.ts';
 import { checksPage } from './checks.ts';
 import { address, maintenance, services, type Service } from './config.ts';
@@ -9,11 +9,12 @@ import { page, unavailable } from './page.ts';
 import { plannedAt } from './planned.ts';
 import { results } from './results.ts';
 import { status, unknownStatus } from './status.ts';
-import { acceptedSince, cleanUp, DAY, endAtMaintenance, extra, hasExtra, HOUR, mark, markTold, messages, note, read, save, untold, type Kind, type Outage } from './store.ts';
+import { cleanUp, DAY, endAtMaintenance, extra, hasExtra, HOUR, mark, markTold, messages, note, read, save, statesSince, untold, type Outage } from './store.ts';
 import { alarms, UNREAD, usage, type UsageEnv } from './usage.ts';
+import { outcome, told, waits, waysOf, type Note, type Way, type WaysEnv } from './ways.ts';
 import { monday, summary } from './week.ts';
 
-export interface Env extends AlarmEnv, AccessEnv, UsageEnv, NumbersEnv {
+export interface Env extends WaysEnv, AccessEnv, UsageEnv, NumbersEnv {
   DB: D1Database;
   /** Services that are checked but not on the public page, as a JSON list in the form of src/config.ts. */
   MORE_SERVICES?: string;
@@ -73,15 +74,17 @@ function watched({ MORE_SERVICES }: Env): { all: Service[]; broken: boolean } {
   return { all: services, broken: true };
 }
 
-/** Sends a message to the phone and writes down whether Telegram accepted it. */
-async function tell(env: Env, kind: Kind, text: string, now: number): Promise<boolean> {
-  const accepted = await send(env, text);
+/** Sends a message on these ways at the same time and writes down which of them accepted it. */
+async function tell(env: Env, kind: Note['kind'], text: string, now: number, ways = waysOf(env)): Promise<Way[]> {
+  const answers = await Promise.all(ways.map((way) => way.send(env, { kind, text, time: now })));
+  const by = ways.filter((_, index) => answers[index]);
+  const set = waysOf(env);
   try {
-    await note(env.DB, { sent: now, kind, text, accepted: accepted ? 1 : 0 });
+    await note(env.DB, { sent: now, kind: kind === 'back' ? 'alarm' : kind, text, accepted: outcome(set, ways, by) }, ways.length < set.length);
   } catch (error) {
     console.error('Message not written down', error);
   }
-  return accepted;
+  return by;
 }
 
 /** Warns before a free amount at Cloudflare is used up. Without USAGE_TOKEN nothing is read. */
@@ -103,23 +106,26 @@ async function twice<T>(write: () => Promise<T>, pause = 10_000): Promise<T> {
 
 /**
  * Tells at once when something else goes down, and otherwise once an hour from each Cloudflare location.
- * The database can't remember what was told, so the cache of the location does.
+ * The database can't remember what was told, so the cache of the location does, for each way by itself.
  */
-async function tellWithoutDatabase(env: Env, down: string[]): Promise<void> {
-  const told = new Request(`${address}/database-down?${encodeURIComponent(down.sort().join())}`);
-  if (await caches.default.match(told).catch(() => undefined)) return;
-  if (await send(env, databaseDown(down))) {
-    await caches.default.put(told, new Response('told', { headers: { 'cache-control': 'max-age=3600' } })).catch(() => undefined);
-  }
+async function tellWithoutDatabase(env: Env, down: string[], now: number): Promise<void> {
+  const text = databaseDown(down);
+  await Promise.all(waysOf(env).map(async (way) => {
+    const told = new Request(`${address}/database-down/${way.id}?${encodeURIComponent(down.join())}`);
+    if (await caches.default.match(told).catch(() => undefined)) return;
+    if (await way.send(env, { kind: 'alarm', text, time: now })) {
+      await caches.default.put(told, new Response('told', { headers: { 'cache-control': 'max-age=3600' } })).catch(() => undefined);
+    }
+  }));
 }
 
 /** What was told while the database could not keep it, in the cache of the Cloudflare location. */
 const TOLD = `${address}/told`;
-/** As many outages as fit into one message. */
+/** As many outages as fit into one message, and as are marked as told in one round. */
 const LINES = 30;
 
-/** An outage, and whether its start or its end is the news. */
-const newsKey = ({ service, started, ended }: Outage) => `${service}/${started}/${ended === null ? 'start' : 'end'}`;
+/** An outage, and whether its start or its end is the news, for one way. */
+const newsKey = ({ id }: Way, { service, started, ended }: Outage) => `${id}/${service}/${started}/${ended === null ? 'start' : 'end'}`;
 
 /**
  * The news told from this location, with the time of each. It isn't told again for an hour, and is kept for two:
@@ -136,30 +142,59 @@ async function toldHere(now: number): Promise<Map<string, number>> {
 }
 
 /**
- * Tells the news and marks it as told. What Telegram doesn't accept stays open and goes out with the next round.
+ * Tells the news and marks it as told. What a way doesn't accept stays open for it and goes out there with the next round.
  * When the database can't be written, the cache remembers for an hour what was told, so it isn't told every round.
  */
 async function tellNews(env: Env, found: Outage[], all: Service[], now: number, writeFailed: boolean): Promise<void> {
   if (!found.length) return;
   const here = await toldHere(now);
-  // Free amounts that can be read again are news only when it was told that they can't.
-  const news = found.filter((outage) => outage.service !== UNREAD || outage.ended === null || outage.told_down
-    || here.has(newsKey({ ...outage, ended: null })) || here.has(newsKey(outage)));
-  const toldLately = (outage: Outage) => now - (here.get(newsKey(outage)) ?? -Infinity) < HOUR;
-  const known = news.filter(toldLately);
-  const fresh = news.filter((outage) => !toldLately(outage)).slice(0, LINES);
-  const accepted = fresh.length && (await tell(env, 'alarm', message(fresh, all), now)) ? fresh : [];
+  const ways = waysOf(env);
+  const toldLately = (way: Way, outage: Outage) => now - (here.get(newsKey(way, outage)) ?? -Infinity) < HOUR;
+  const isNews = (way: Way, outage: Outage) => {
+    if (outage.ended === null) return waits(outage.told_down, way);
+    // Free amounts that can be read again are news only when it was told that they can't.
+    return (waits(outage.told_down, way) || waits(outage.told_up, way)) && (outage.service !== UNREAD || !waits(outage.told_down, way)
+      || here.has(newsKey(way, { ...outage, ended: null })) || here.has(newsKey(way, outage)));
+  };
 
+  // Each way has its own list, so one that accepts nothing doesn't hold up another. Mostly the lists are the same,
+  // and then it is one message. Together they are not longer than what can be marked.
+  const known: [Way, Outage][] = [];
+  const lists = new Map<string, { fresh: Outage[]; ways: Way[] }>();
+  for (const way of ways) {
+    const news = found.filter((outage) => isNews(way, outage));
+    known.push(...news.filter((outage) => toldLately(way, outage)).map((outage): [Way, Outage] => [way, outage]));
+    const fresh = news.filter((outage) => !toldLately(way, outage)).slice(0, Math.floor(LINES / ways.length));
+    if (!fresh.length) continue;
+    const text = message(fresh, all);
+    lists.set(text, { fresh, ways: [...lists.get(text)?.ways ?? [], way] });
+  }
+  const accepted = (await Promise.all([...lists].map(async ([text, { fresh, ways }]) => {
+    const by = await tell(env, fresh.some(({ ended }) => ended === null) ? 'alarm' : 'back', text, now, ways);
+    return by.flatMap((way) => fresh.map((outage): [Way, Outage] => [way, outage]));
+  }))).flat();
+
+  const by = new Map<Outage, Way[]>();
+  for (const [way, outage] of [...accepted, ...known]) by.set(outage, [...by.get(outage) ?? [], way]);
+  // What only a way that is no longer set had to accept is closed too, after the news.
+  for (const outage of found) {
+    const closed = told(outage.told_down, ways, []) !== outage.told_down || told(outage.told_up, ways, []) !== outage.told_up;
+    if (closed && !by.has(outage)) by.set(outage, []);
+  }
   let remember = writeFailed;
   try {
     // D1 allows a limited number of statements in a round. The rest is marked with the next one.
-    await markTold(env.DB, [...accepted, ...known].slice(0, LINES));
+    await markTold(env.DB, [...by].slice(0, LINES).map(([outage, by]) => ({
+      ...outage,
+      told_down: told(outage.told_down, ways, by),
+      told_up: outage.ended === null ? 0 : told(outage.told_up, ways, by),
+    })));
   } catch (error) {
     console.error('Not marked as told', error);
     remember = true;
   }
   if (!remember || !accepted.length) return;
-  for (const outage of accepted) here.set(newsKey(outage), now);
+  for (const [way, outage] of accepted) here.set(newsKey(way, outage), now);
   await caches.default.put(new Request(TOLD), Response.json([...here], { headers: { 'cache-control': `max-age=${2 * HOUR}` } })).catch(() => undefined);
 }
 
@@ -189,11 +224,13 @@ export async function run(env: Env, now: number, pause?: number): Promise<void> 
   const news = await untold(env.DB, now).catch(() => undefined);
   if (news) await tellNews(env, news, all, now, writeFailed);
   // The weekly summary and the cleaning up need a database that can be read and written.
-  if (!news || writeFailed) return tellWithoutDatabase(env, down);
+  if (!news || writeFailed) return tellWithoutDatabase(env, down.sort(), now);
 
   const start = monday(now);
-  if (start !== undefined && !(await acceptedSince(env.DB, 'week', start))) {
-    await tell(env, 'week', summary(await read(env.DB, now), all, broken, now, env.USAGE_TOKEN ? { items: await reading() } : undefined), now);
+  const states = start === undefined ? [] : await statesSince(env.DB, 'week', start);
+  const missed = start === undefined ? [] : waysOf(env).filter((way) => states.every((state) => waits(state, way)));
+  if (missed.length) {
+    await tell(env, 'week', summary(await read(env.DB, now), all, broken, now, env.USAGE_TOKEN ? { items: await reading() } : undefined), now, missed);
   }
 
   if (now % 86400 < 120) await cleanUp(env.DB, now);
@@ -207,8 +244,13 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
   if (url.pathname === '/checks/test') {
     // Only the button on our own page counts, not a form on another website.
     if (request.method !== 'POST' || request.headers.get('origin') !== url.origin) return new Response(null, { status: 403 });
-    const accepted = await tell(env, 'test', '🔔 Test. Alarms reach this phone.', now);
-    if (request.headers.get('accept') === 'application/json') return Response.json({ accepted }, { headers: { 'cache-control': 'no-store' } });
+    const ways = waysOf(env);
+    const by = await tell(env, 'test', `🔔 Test. Alarms ${env.WEBHOOK_URL ? 'arrive here' : 'reach this phone'}.`, now);
+    const answer = {
+      accepted: by.length === ways.length,
+      ...(env.WEBHOOK_URL && { ways: ways.map((way) => ({ name: way.name, accepted: by.includes(way) })) }),
+    };
+    if (request.headers.get('accept') === 'application/json') return Response.json(answer, { headers: { 'cache-control': 'no-store' } });
     return new Response(null, { status: 303, headers: { location: '/checks', 'cache-control': 'no-store' } });
   }
 
@@ -225,7 +267,7 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
     readNumbers(env.DB),
   ]);
   const found = {
-    history, messages: sent, usage: env.USAGE_TOKEN ? { items } : undefined, numbers, services: all, broken, now,
+    history, messages: sent, ways: waysOf(env), usage: env.USAGE_TOKEN ? { items } : undefined, numbers, services: all, broken, now,
     shown: services.map(({ id }) => id),
     working: all.map(({ id }) => id).filter((id) => planned(id, now)),
   };

@@ -1,5 +1,6 @@
 import type { Result } from './check.ts';
 import { UNREAD } from './usage.ts';
+import { ACCEPTED, merged, MISSING } from './ways.ts';
 
 export const HOUR = 3600;
 export const DAY = 86400;
@@ -10,6 +11,7 @@ export interface Outage {
   started: number;
   ended: number | null;
   reason: string;
+  /** Which ways accepted the news about the start and the end, as described in src/ways.ts. */
   told_down: number;
   told_up: number;
 }
@@ -45,6 +47,7 @@ export interface Message {
   sent: number;
   kind: Kind;
   text: string;
+  /** Which ways accepted it, as described in src/ways.ts. */
   accepted: number;
 }
 
@@ -81,29 +84,44 @@ export async function save(db: D1Database, id: string, result: Result, now: numb
 }
 
 /**
- * Outages whose start or end is not marked as told, the oldest first.
+ * Outages whose start or end is not marked as told, the oldest first. A way that still has to accept one may no longer be set.
  * Free amounts that can't be read are told only after an hour, because that often ends by itself.
  * When that lasted an hour but isn't marked, the end is given too: the start can have been told and not marked.
  */
 export async function untold(db: D1Database, now: number): Promise<Outage[]> {
   const { results } = await db
-    .prepare(`SELECT * FROM outages WHERE (told_down = 0 OR (ended IS NOT NULL AND told_up = 0))
+    .prepare(`SELECT * FROM outages WHERE (told_down = 0 OR (told_down & ?4) > 0 OR (ended IS NOT NULL AND (told_up = 0 OR (told_up & ?4) > 0)))
       AND NOT (service = ?1 AND told_down = 0 AND COALESCE(ended - started < ?3, started > ?2)) ORDER BY started`)
-    .bind(UNREAD, now - HOUR, HOUR).all<Outage>();
+    .bind(UNREAD, now - HOUR, HOUR, MISSING).all<Outage>();
   return results;
 }
 
+/** Writes down told_down and told_up as they are in these outages. */
 export async function markTold(db: D1Database, outages: Outage[]): Promise<void> {
   if (!outages.length) return;
   await db.batch(outages.map((outage) =>
-    db.prepare('UPDATE outages SET told_down = 1, told_up = ?3 WHERE service = ?1 AND started = ?2')
-      .bind(outage.service, outage.started, outage.ended === null ? 0 : 1)));
+    db.prepare('UPDATE outages SET told_down = ?3, told_up = ?4 WHERE service = ?1 AND started = ?2')
+      .bind(outage.service, outage.started, outage.told_down, outage.told_up)));
 }
 
-/** Notes a message. The same one, or the same weekly summary, tried again replaces the failed try before it. */
-export async function note(db: D1Database, { sent, kind, text, accepted }: Message): Promise<void> {
+/**
+ * Notes a message. The same one, or the same weekly summary, tried again replaces the failed try before it.
+ * `again` means that only some of the ways had to get it, because another one accepted it before. Then the
+ * message that is already there gets the new state, and keeps the time it first went out.
+ */
+export async function note(db: D1Database, { sent, kind, text, accepted }: Message, again = false): Promise<void> {
+  if (again) {
+    const { results } = await db.prepare(`SELECT * FROM messages WHERE kind = ?1 AND (text = ?2 OR (kind = 'week' AND sent > ?3))
+      AND (accepted & ?4) > 0 AND accepted > ?4 ORDER BY sent DESC LIMIT 1`).bind(kind, text, sent - DAY, ACCEPTED).all<Message>();
+    const before = results[0];
+    if (before) {
+      await db.prepare('UPDATE messages SET accepted = ?4 WHERE kind = ?1 AND text = ?2 AND sent = ?3')
+        .bind(kind, before.text, before.sent, merged(before.accepted, accepted)).run();
+      return;
+    }
+  }
   await db.batch([
-    db.prepare("DELETE FROM messages WHERE kind = ?1 AND (text = ?2 OR kind = 'week') AND accepted = 0").bind(kind, text),
+    db.prepare("DELETE FROM messages WHERE kind = ?1 AND (text = ?2 OR kind = 'week') AND (accepted & ?3) = 0").bind(kind, text, ACCEPTED),
     db.prepare('INSERT OR REPLACE INTO messages (sent, kind, text, accepted) VALUES (?1, ?2, ?3, ?4)').bind(sent, kind, text, accepted),
   ]);
 }
@@ -114,10 +132,11 @@ export async function messages(db: D1Database, count: number): Promise<Message[]
   return results;
 }
 
-export async function acceptedSince(db: D1Database, kind: Kind, since: number): Promise<boolean> {
+/** Which ways accepted each message of a kind since then. */
+export async function statesSince(db: D1Database, kind: Kind, since: number): Promise<number[]> {
   const { results } = await db
-    .prepare('SELECT 1 FROM messages WHERE kind = ?1 AND accepted = 1 AND sent >= ?2 LIMIT 1').bind(kind, since).all();
-  return results.length > 0;
+    .prepare('SELECT accepted FROM messages WHERE kind = ?1 AND sent >= ?2').bind(kind, since).all<Pick<Message, 'accepted'>>();
+  return results.map(({ accepted }) => accepted);
 }
 
 /** Your own script for the page with all checks, or undefined without one. */

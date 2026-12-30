@@ -3,6 +3,7 @@ import { bars, escape, layout, pill, recent, STALE, stateOf, sum, uptime, type S
 import { inPercent, OLD, type Item, type Numbers } from './numbers.ts';
 import type { History, Kind, Message, Outage, Slot } from './store.ts';
 import { amount, isUsage, percentUsed, share, type Usage } from './usage.ts';
+import { waits, WAYS, waysOf, type Way } from './ways.ts';
 import { clockIn, duration, timeIn } from './words.ts';
 
 const KINDS: Record<Kind, string> = { alarm: 'Alarm', week: 'Weekly summary', test: 'Test' };
@@ -15,10 +16,12 @@ const response = (slots: Slot[]) => {
   return good ? `${Math.round(sum(slots, 'ms') / good)} ms` : '–';
 };
 
-/** The page behind the sign-in: every check with its technical details, and what went to the phone. */
-export function checksPage({ history, messages, all, usage, numbers, services, shown, working, broken, now, zone, version, data }: {
+/** The page behind the sign-in: every check with its technical details, and the messages that went out. */
+export function checksPage({ history, messages, ways = waysOf({}), all, usage, numbers, services, shown, working, broken, now, zone, version, data }: {
   history: History;
   messages: Message[];
+  /** The ways for messages that are set. Only Telegram when left out. */
+  ways?: Way[];
   /** Show every message and not only the newest. */
   all: boolean;
   /** How much of the free amounts is used. Left out when nobody asked for it, empty when it can't be read. */
@@ -78,13 +81,23 @@ export function checksPage({ history, messages, all, usage, numbers, services, s
     : paused.length ? ['wait', `Planned maintenance for ${paused.length} of ${rows.length}`]
     : ['good', 'All systems operational'];
 
+  const onlyTelegram = ways.every(({ id }) => id === 'telegram');
+  const list = (names: string[]) => names.join(' and ');
   const outage = ({ service, started, ended, reason, told_down, told_up }: Outage) => {
     const name = services.find(({ id }) => id === service)?.name ?? service;
-    const alarm = !told_down ? 'Alarm not accepted yet' : ended !== null && !told_up ? 'Alarm accepted, the all-clear not yet' : 'Alarm accepted';
+    const missing = ways.filter((way) => waits(told_down, way) || (ended !== null && waits(told_up, way))).map(({ name }) => name);
+    const alarm = !told_down ? 'Alarm not accepted yet' : ended !== null && !told_up ? 'Alarm accepted, the all-clear not yet'
+      : missing.length ? `Alarm accepted, but not yet by ${list(missing)}` : 'Alarm accepted';
     return `<li><strong>${escape(name)}</strong> <span>${time(started)}, ${ended === null ? `for ${duration(now - started)} now` : `for ${duration(ended - started)}`}</span><p>${escape(reason)}. ${alarm}.</p></li>`;
   };
+  /** Says which way accepted a message. When there is only Telegram, its name isn't needed. */
+  const labels = (state: number) => {
+    const label = (good: boolean, by = '') => `<span class="state ${good ? 'up' : 'down'}">${good ? 'Accepted' : 'Not accepted'}${by}</span>`;
+    if (!state || (onlyTelegram && state === 1)) return label(!!state);
+    return WAYS.filter(({ accepted, missing }) => state & (accepted | missing)).map((way) => label(!!(state & way.accepted), ` by ${way.name}`)).join(' ');
+  };
   const message = ({ sent, kind, text, accepted }: Message) =>
-    `<li><strong>${KINDS[kind]}</strong> <span>${time(sent)}</span> <span class="state ${accepted ? 'up' : 'down'}">${accepted ? 'Accepted' : 'Not accepted'}</span><p>${escape(text)}</p></li>`;
+    `<li><strong>${KINDS[kind]}</strong> <span>${time(sent)}</span> ${labels(accepted)}<p>${escape(text)}</p></li>`;
 
   // Whether all are shown is part of the address, so it stays that way when the page loads again.
   const more = messages.length <= SHOWN ? ''
@@ -93,7 +106,7 @@ export function checksPage({ history, messages, all, usage, numbers, services, s
   const outages = history.outages.filter((item) => !isUsage(item));
   const amounts = usage && `<section>
       <h2>Free amounts at Cloudflare</h2>
-      ${!usage.items ? '<p class="quiet">Can’t be read right now. A message goes to your phone once this has lasted an hour.</p>' : `<p class="quiet">You get a message at 50% and at 80%.</p>
+      ${!usage.items ? '<p class="quiet">Can’t be read right now. You get a message once this has lasted an hour.</p>' : `<p class="quiet">You get a message at 50% and at 80%.</p>
       <ul class="amounts" role="list">${usage.items.map((item) => `<li class="head"><span>${item.name}<br><strong>${amount(item)}</strong></span><span class="state ${share(item) >= 80 ? 'down' : share(item) >= 50 ? 'work' : 'up'}">${escape(percentUsed(item))}</span></li>`).join('')}</ul>`}
     </section>`;
 
@@ -126,8 +139,8 @@ export function checksPage({ history, messages, all, usage, numbers, services, s
     main: `${broken ? '<section><h2>The list of further checks is not valid</h2><p class="quiet">MORE_SERVICES has to be a JSON list, and each entry needs its own <code>id</code>, a <code>name</code> and a <code>url</code>. Until then only the services on the public page are checked.</p></section>' : ''}
     <ul class="services" role="list">${rows.map(({ html }) => html).join('')}</ul>
     <section class="messages" id="messages">
-      <div class="head"><h2>Messages to your phone</h2><form method="post" action="/checks/test"><button>Send a test</button></form></div>
-      <p class="quiet">Accepted means that Telegram took the message. A summary comes every Monday. If none came, send a test.</p>
+      <div class="head"><h2>${onlyTelegram ? 'Messages to your phone' : 'Messages'}</h2><form method="post" action="/checks/test"><button>Send a test</button></form></div>
+      <p class="quiet">Accepted means that ${onlyTelegram ? 'Telegram took the message' : 'Telegram took the message, or that your webhook answered without an error'}. A summary comes every Monday. If none came, send a test.</p>
       <p id="test" role="status"></p>
       ${messages.length ? `<ul class="notes" role="list">${messages.slice(0, all ? undefined : SHOWN).map(message).join('')}</ul>` : ''}
       ${more}

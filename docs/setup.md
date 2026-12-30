@@ -21,6 +21,46 @@ The page shows the first result after a few minutes.
 
 A message that can't be sent is sent again two minutes later. The checks run at Cloudflare, so when Cloudflare itself is down, no message comes.
 
+## Send the messages to your own address
+
+A program of yours can get the messages too, beside Telegram or instead of it. Run `npx wrangler secret put WEBHOOK_URL` and paste its address, which has to start with `https://`. Each message then arrives there as a POST request with this JSON:
+
+```json
+{
+  "kind": "alarm",
+  "text": "🔴 Shop: down since 31 Jan, 20:06 UTC. Answered with error 503.\nhttps://status.example.com",
+  "time": "2027-01-31T20:06:00Z"
+}
+```
+
+- `kind` is `alarm`, `back`, `week` for the summary on Monday or `test`. `back` means that everything in the message is over. A message in which one service goes down and another one is back is an `alarm`.
+- `text` is what Telegram gets, with one line for each piece of news.
+- `time` is when the check or the test started, in UTC.
+
+Answer within 10 seconds with a status from 200 to 299. Then the message counts as accepted. Any other answer, also one that leads to another address, means that it is sent again two minutes later, with a new `time` and with the news since then. Only a test isn't sent again. When your answer comes too late, you can get the same news twice.
+
+With both ways set, each one gets every message, and only the one that didn't accept it gets it again. A new way starts with the next news and doesn't get what was told before. That is also so for a way that you delete and set again later: what it missed is dropped within a few minutes after you delete it. A new address that you set without deleting the old one first gets what the old one missed. To stop using Telegram, delete both of its secrets with `npx wrangler secret delete`. `/checks` shows which way accepted each message, and its button tests all of them. An older database works as it is.
+
+To make sure that a message comes from your status page, make a key with `openssl rand -hex 32`, and give it to your program and to `npx wrangler secret put WEBHOOK_KEY`. Each request then has a header like this:
+
+```
+X-Status-Signature: t=1801425964,v1=5f0c…
+```
+
+`t` is the time of sending, in seconds since 1970. `v1` is the HMAC-SHA-256 of `t`, a dot and the body, with your key as text, in hex. Check it over the body exactly as it arrived, before you read the JSON. In Node.js:
+
+```js
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+export function isGenuine(header, body, key) {
+  const [, time, signature] = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(header ?? '') ?? [];
+  // A request older than five minutes can be a copy that somebody sends again.
+  if (!time || Math.abs(Date.now() / 1000 - time) > 300) return false;
+  const right = createHmac('sha256', key).update(`${time}.${body}`).digest('hex');
+  return timingSafeEqual(Buffer.from(signature), Buffer.from(right));
+}
+```
+
 ## Services
 
 An entry in `src/config.ts` looks like this:
@@ -33,7 +73,7 @@ A service is down when it takes over 10 seconds, answers with an error or answer
 
 To check something without showing it on the public page, put it into the secret `MORE_SERVICES`, as a JSON list in the same form: `[{ "id": "shop", "name": "Shop", "url": "https://shop.example.com/" }]`. Keep both lists together to six services or fewer.
 
-Planned maintenance goes into `src/config.ts` too. The service isn't checked in that time, so there is no alarm and the uptime stays as it is. An outage that is still open ends at the start of the maintenance, with one message to your phone. If the service is still down afterwards, a new outage starts:
+Planned maintenance goes into `src/config.ts` too. The service isn't checked in that time, so there is no alarm and the uptime stays as it is. An outage that is still open ends at the start of the maintenance, with one message to you. If the service is still down afterwards, a new outage starts:
 
 ```ts
 { from: '2027-01-31T20:00Z', to: '2027-01-31T22:00Z', services: ['shop'], text: 'New server', at: '2027-01-28T09:00Z' }
@@ -112,7 +152,7 @@ A program should also treat no answer as `unknown`.
 
 ## Open the page with all checks
 
-`/checks` shows every service with its response times, the reason for each outage and the messages to your phone. It also shows when the checks have stopped, and has a button that sends a test message. Until you set up the sign-in, it answers "Not found":
+`/checks` shows every service with its response times, the reason for each outage and the messages that went out. It also shows when the checks have stopped, and has a button that sends a test message. Until you set up the sign-in, it answers "Not found":
 
 1. Turn on Cloudflare Zero Trust and add the service you sign in with, for example Microsoft Entra ID or Google.
 2. Add a self-hosted Access application for `status.example.com/checks`, with one rule that allows only your email address.
@@ -129,7 +169,7 @@ The page shows new results every minute. Elements that your script adds directly
 
 - `checks:update`: the page shows new results. `detail` holds them, as in `/checks/results.json`.
 - `checks:stale`: new results can't be loaded, or the sign-in has run out.
-- `checks:test`: somebody sends a test message. `detail.state` is `sending`, then `sent` or `failed`. It is also `failed` when no answer came.
+- `checks:test`: somebody sends a test message. `detail.state` is `sending`, then `sent` or `failed`. It is also `failed` when no answer came or when only one of two ways accepted the message.
 
 ## Know before a free amount is used up
 

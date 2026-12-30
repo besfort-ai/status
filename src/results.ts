@@ -3,6 +3,7 @@ import { recent, STALE, stateOf, sum, type State } from './layout.ts';
 import type { Numbers } from './numbers.ts';
 import type { History, Message, Slot } from './store.ts';
 import { isUsage, type Usage } from './usage.ts';
+import { WAYS } from './ways.ts';
 import { rounded } from './words.ts';
 
 const iso = (seconds: number) => new Date(seconds * 1000).toISOString();
@@ -62,7 +63,10 @@ export function results({ history, messages, usage, numbers, services, shown, wo
       alarmAccepted: !!told_down,
       allClearAccepted: !!told_up,
     })),
-    messages: messages.map(({ sent, kind, text, accepted }) => ({ sent: iso(sent), kind, text, accepted: !!accepted })),
+    messages: messages.map(({ sent, kind, text, accepted }) => {
+      const acceptedBy = WAYS.filter((way) => accepted & way.accepted).map(({ id }) => id);
+      return { sent: iso(sent), kind, text, accepted: acceptedBy.length > 0, acceptedBy };
+    }),
     /** Null when the free amounts aren't watched, `items` null when they can't be read. */
     usage: usage ? {
       items: usage.items?.map(({ id, name, used, free, bytes }) => ({ id, name, used, free, unit: bytes ? 'bytes' : 'count' })) ?? null,
