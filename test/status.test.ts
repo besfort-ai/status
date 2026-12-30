@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
-import { maintenance, notes, services, type Service } from '../src/config.ts';
+import { address, maintenance, notes, services, type Service } from '../src/config.ts';
 import worker, { type Env } from '../src/index.ts';
 import { time } from '../src/words.ts';
 import { database } from './d1.ts';
@@ -35,7 +35,7 @@ const seconds = (date: string) => Date.parse(date) / 1000;
 
 function ask(path = '/status.json', method = 'GET', DB = db): Promise<Response> {
   const env = { DB, MORE_SERVICES: JSON.stringify([hidden]) } as Env;
-  return worker.fetch!(new Request(`https://status.besfort.ai${path}`, { method }) as never, env, { waitUntil: () => undefined } as never) as Promise<Response>;
+  return worker.fetch!(new Request(`${address}${path}`, { method }) as never, env, { waitUntil: () => undefined } as never) as Promise<Response>;
 }
 
 /** One check of a service `ago` seconds before now, with `good` of `checks` good checks on that day. */
@@ -172,7 +172,7 @@ test('any website can read it, it is cached like the page and sets no cookie', a
     assert.equal(response.headers.get('cache-control'), 'public, max-age=60');
     assert.equal(response.headers.get('set-cookie'), null);
   }
-  assert.deepEqual([...kept.keys()], ['https://status.besfort.ai/status.json']);
+  assert.deepEqual([...kept.keys()], [`${address}/status.json`]);
   const first = await (await ask()).text();
   await checked('shop', { up: false });
   assert.equal(await (await ask()).text(), first);

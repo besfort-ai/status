@@ -7,8 +7,9 @@
     "node": ">=26"
   },
   "scripts": {
-    "dev": "wrangler d1 execute status --local --file schema.sql && wrangler dev --test-scheduled",
+    "dev": "wrangler d1 execute DB --local --file schema.sql && wrangler dev --test-scheduled",
     "test": "tsc && node --no-warnings=ExperimentalWarning --test 'test/*.test.ts'",
+    "upgrade-db": "node scripts/upgrade-db.ts",
     "check-page": "npm ci --prefix check-page --no-audit --no-fund && npm --prefix check-page start"
   },
   "devDependencies": {
