@@ -5,6 +5,7 @@ import { exportJWK, generateKeyPair, SignJWT, type CryptoKey } from 'jose';
 import { maintenance, notes, services } from '../src/config.ts';
 import worker, { planned, run, type Env } from '../src/index.ts';
 import { page } from '../src/page.ts';
+import { status } from '../src/status.ts';
 import { messages, note, read } from '../src/store.ts';
 import { percent } from '../src/words.ts';
 import { database } from './d1.ts';
@@ -199,15 +200,20 @@ test('a service in MORE_SERVICES raises an alarm and stays off the page', async 
   assert.match(html, /<h1>All systems operational<\/h1>/);
   // Your own name, description and links are outside of main and may hold these words.
   assert.equal(/shop|shelves/i.test(html.split('<main>')[1]!.split('</main>')[0]!), false);
+  const data = status(await read(env.DB, START), START);
+  assert.equal(JSON.parse(data).status, 'operational');
+  assert.equal(/shop|shelves/i.test(data), false);
 });
 
 test('the public page shows results only, no settings and no reasons', async () => {
   env.TELEGRAM_TOKEN = 'secret-token';
   answers[website.url] = () => new Response('internal details', { status: 500 });
   await round(0);
-  const html = page(await read(env.DB, START), START);
-  for (const hidden of ['secret-token', 'internal details', 'TELEGRAM', 'error 500']) {
-    assert.equal(html.includes(hidden), false, hidden);
+  const history = await read(env.DB, START);
+  for (const shown of [page(history, START), status(history, START)]) {
+    for (const hidden of ['secret-token', 'internal details', 'TELEGRAM', 'error 500']) {
+      assert.equal(shown.includes(hidden), false, hidden);
+    }
   }
 });
 

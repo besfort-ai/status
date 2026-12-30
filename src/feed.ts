@@ -2,7 +2,7 @@ import { address, name, type Maintenance, type Note } from './config.ts';
 import { escape } from './layout.ts';
 import { belongs, currentMaintenance, firstDay, namesOf, publicNotes, written } from './page.ts';
 import { DAY, outagesSince, type Span } from './store.ts';
-import { duration, time } from './words.ts';
+import { date, duration, time } from './words.ts';
 
 interface Entry {
   /** Never changes, so a reader knows an entry it has seen. */
@@ -15,8 +15,6 @@ interface Entry {
 
 /** A tag URI, which stays the same wherever the feed is read from. Its date is that of what it names. */
 const tag = (at: number, what: string) => `tag:${new URL(address).hostname},${date(at).slice(0, 10)}:${what}`;
-
-const date = (seconds: number) => new Date(seconds * 1000).toISOString().replace('.000', '');
 
 /** XML forbids most control characters and halves of characters, also when they are written as numbers. */
 const xml = (text: string) => escape(text.replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, ''));

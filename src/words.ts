@@ -27,8 +27,13 @@ export function duration(seconds: number): string {
   return `${Math.round(hours / 24)} days`;
 }
 
-/** Rounds down, so 100% only stands where no check failed. */
+/** A time as data for another program, in UTC. */
+export const date = (seconds: number) => new Date(seconds * 1000).toISOString().replace('.000', '');
+
+/** The percent of good checks, with two digits. Rounds down, so 100 only stands where no check failed. */
+export const rounded = (good: number, checks: number) => Math.floor((good * 10_000) / checks) / 100;
+
 export function percent(good: number, checks: number): string {
   if (!checks) return '–';
-  return `${Math.floor((good * 10_000) / checks) / 100}%`;
+  return `${rounded(good, checks)}%`;
 }

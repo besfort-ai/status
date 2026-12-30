@@ -52,37 +52,54 @@ export const publicNotes = (now: number) => notes
   .filter((note) => written(note) >= firstDay(now) && written(note) <= now && namesOf(note.services))
   .sort((a, b) => written(b) - written(a));
 
-export function page(history: History, now: number): string {
-  const nameOf = (id: string) => services.find((service) => service.id === id)?.name;
+/** What the public page says about now. The page and \`/status.json\` are both made from this. The texts are not yet escaped. */
+export function overview(history: History, now: number) {
   const current = currentMaintenance(now);
   const working = (id: string) => current.some((item) => item.services.includes(id) && Date.parse(item.from) <= now * 1000);
 
-  const rows = services.map((service) => {
-    const last = history.services.find(({ id }) => id === service.id);
-    const days = history.days.filter((slot) => slot.service === service.id);
-    const state = working(service.id) ? 'work' : stateOf(last, now);
-    return { name: service.name, state, html: `<li class="service">
-        <div class="head"><h2>${escape(service.name)}</h2>${pill(state)}</div>
-        ${bars(days, now)}
-        ${days.length ? `<p class="facts">Uptime ${span(days, now)}: <strong>${uptime(days)}</strong></p>` : ''}
-      </li>` };
+  const rows = services.map(({ id, name }) => {
+    const last = history.services.find((candidate) => candidate.id === id);
+    const days = history.days.filter((slot) => slot.service === id);
+    const state: State = working(id) ? 'work' : stateOf(last, now);
+    return { id, name, state, days };
   });
 
   const count = (state: State) => rows.filter((row) => row.state === state).length;
   const down = count('down');
   const unknown = count('unknown');
-  const [tone, heading]: [Tone, string] =
-    down ? ['bad', down === 1 ? `${escape(rows.find(({ state }) => state === 'down')!.name)} outage` : down === rows.length ? 'Major outage' : 'Partial outage']
-    : unknown ? ['wait', unknown === rows.length ? 'No recent checks' : `No recent checks for ${unknown === 1 ? 'one service' : `${unknown} services`}`]
-    : count('work') ? ['wait', 'Planned maintenance']
-    : ['good', 'All systems operational'];
-  const checked = Math.max(0, ...history.services.filter(({ id }) => nameOf(id)).map(({ checked }) => checked));
+  const [state, tone, heading]: [State, Tone, string] =
+    down ? ['down', 'bad', down === 1 ? `${rows.find((row) => row.state === 'down')!.name} outage` : down === rows.length ? 'Major outage' : 'Partial outage']
+    : unknown ? ['unknown', 'wait', unknown === rows.length ? 'No recent checks' : `No recent checks for ${unknown === 1 ? 'one service' : `${unknown} services`}`]
+    : count('work') ? ['work', 'wait', 'Planned maintenance']
+    : ['up', 'good', 'All systems operational'];
+
+  return {
+    state,
+    tone,
+    heading,
+    /** Time of the last check of a public service, or 0 before the first one. */
+    checked: Math.max(0, ...history.services.filter(({ id }) => namesOf([id])).map(({ checked }) => checked)),
+    services: rows,
+    maintenance: current,
+    outages: history.outages.filter(({ service }) => namesOf([service])),
+  };
+}
+
+export function page(history: History, now: number): string {
+  const { tone, heading: title, checked, services: rows, maintenance: current, outages } = overview(history, now);
+  const heading = escape(title);
+  const nameOf = (id: string) => services.find((service) => service.id === id)?.name;
+
+  const items = rows.map(({ name, state, days }) => `<li class="service">
+        <div class="head"><h2>${escape(name)}</h2>${pill(state)}</div>
+        ${bars(days, now)}
+        ${days.length ? `<p class="facts">Uptime ${span(days, now)}: <strong>${uptime(days)}</strong></p>` : ''}
+      </li>`);
 
   const planned = current.length ? `<section><h2>Planned maintenance</h2><ul class="notes" role="list">${current.map(({ from, to, services: ids, text }) =>
     `<li><strong>${escape(ids.map(nameOf).filter(Boolean).join(', '))}</strong> <span>${time(Date.parse(from) / 1000)} to ${time(Date.parse(to) / 1000)}</span><p>${escape(text)}</p></li>`).join('')}</ul></section>` : '';
 
   const known = publicNotes(now);
-  const outages = history.outages.filter(({ service }) => nameOf(service));
   const about = (outage: Outage) => known.filter((note) => belongs(note, outage));
   // An outage of now has its notes at the top. In the list of all outages it stands without them.
   const ongoing = outages.filter((outage) => outage.ended === null && about(outage).length);
@@ -111,7 +128,7 @@ export function page(history: History, now: number): string {
     heading,
     intro: checked ? `Last check: ${time(checked)}` : 'The first check has not run yet.',
     main: `${top}${planned}
-    <ul class="services" role="list">${rows.map(({ html }) => html).join('')}</ul>
+    <ul class="services" role="list">${items.join('')}</ul>
     ${section('Outages in the last 90 days', outages.map((outage) => outageRow(outage, outage.ended === null ? [] : about(outage))))}`,
     footer: `<a href="/feed.xml">Follow</a>${footer}`,
   });
