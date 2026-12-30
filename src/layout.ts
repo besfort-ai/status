@@ -1,5 +1,6 @@
 import { logo } from './logo.ts';
 import { DAY, KEEP_DAYS, type Last, type Slot } from './store.ts';
+import { themeScript, themeSwitch } from './theme.ts';
 import { day, percent } from './words.ts';
 
 /** Without a check for this long the pages say so instead of showing old news as current. */
@@ -71,7 +72,8 @@ export function layout({ title, head, tone, heading, intro, main, footer }: {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${title}</title>
-  <meta name="color-scheme" content="light">
+  <meta name="color-scheme" content="light dark">
+  <script>${themeScript}</script>
 ${head}
   <link rel="icon" href="/favicon.ico" sizes="48x48">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -89,7 +91,7 @@ ${head}
   <main>
     ${main}
   </main>
-  <footer>${footer}</footer>
+  <footer>${footer}${themeSwitch}</footer>
 </body>
 </html>`;
 }

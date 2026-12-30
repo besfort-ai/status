@@ -41,7 +41,7 @@ A merge can stop at a conflict in these files. Also look at what it changed in t
 - `src/config.ts`: keep your values, and take in what is new, such as a new list. It can be empty.
 - `src/logo.ts`: keep yours.
 - The pictures in `public/`: keep yours, for example with `git checkout --ours public/favicon.ico`. The picture for shared links has had other names. `og:image` in `src/page.ts` has the one that counts, so move your picture there, for example with `git add public/og-image.png` and `git mv -f public/og-image.png public/preview-3.png`.
-- The colors: take the new `public/style.css`, in a conflict with `git checkout --theirs public/style.css`, and put your colors into `:root` at its top again.
+- The colors: take the new `public/style.css`, in a conflict with `git checkout --theirs public/style.css`, and put your colors into `:root` and the `light-dark()` values at its top again.
 - `wrangler.jsonc`: keep your `name`, `database_name` and `database_id`, and take in new lines.
 - `.github/workflows/deploy.yml`, if you use it: keep the name of your repo in it.
 
@@ -207,7 +207,7 @@ It is live after a deploy. `npm test` finds a note with a mistake, so run it bef
 
 ## Let people follow the page
 
-`/feed.xml` is an Atom feed with what the public page says about outages, your notes and planned maintenance, and "Follow" at the bottom of the page leads to it.
+`/feed.xml` is an Atom feed with what the public page says about outages, your notes and planned maintenance, and "RSS / Atom" at the bottom of the page leads to it.
 
 To get it into Microsoft Teams, make a flow in Power Automate that starts with "When a feed item is published" of the [RSS connector](https://learn.microsoft.com/en-us/connectors/rss/), with `https://status.example.com/feed.xml` as the URL, and goes on with "Post message in a chat or channel" of the [Teams connector](https://learn.microsoft.com/en-us/connectors/teams/). Set "Chosen property will be used to determine which items are new" to `UpdatedOn`, so that the end of an outage and a new note are posted too, and expect a message up to half an hour later, because the flow can't look more often than that.
 

@@ -11,6 +11,7 @@ Ours is live at [status.besfort.ai](https://status.besfort.ai).
 - Uptime and outages of the last 90 days
 - A message before a certificate, domain or key runs out, on the day you enter
 - A second page only for you, with response times and the reason for each outage
+- Light and dark, as your system is set or as the visitor chooses. The choice stays in their browser
 - No cookies and no trackers on the public page, and it works without JavaScript
 
 ## Make it yours
@@ -27,7 +28,7 @@ Do you have an older copy? [Bring it up to date](docs/setup.md#bring-your-copy-u
 
 ## Check the look of the page
 
-`npm run check-page` opens the public page, `/checks` and the page for when the status can't be shown in Chromium, with made-up results, at 1280, 390 and 320 pixels. It fails when a page scrolls sideways, cuts off text, writes an error to the console or breaks a WCAG 2.2 A or AA rule that a program can test. It also tries the public page as some visitors use it: without JavaScript, with the keyboard alone, at 200% zoom, with text twice as large and with reduced motion. And it fails when the page, `/feed.xml` or `/status.json` sets a cookie, stores something in the browser or asks another host for anything. The rules come from IBM's [accessibility-checker-engine](https://github.com/IBMa/equal-access) (Apache 2.0). Run `npm ci` first. The first run downloads Chromium. What it needs is in `check-page/`, so the page itself gets no new package.
+`npm run check-page` opens the public page, `/checks` and the page for when the status can't be shown in Chromium, with made-up results, at 1280, 390 and 320 pixels, on a light and on a dark system. It fails when a page scrolls sideways, cuts off text, writes an error to the console or breaks a WCAG 2.2 A or AA rule that a program can test. It also tries the public page as some visitors use it: without JavaScript, with the keyboard alone, at 200% zoom, with text twice as large, with reduced motion and with forced colours. It chooses each theme with the switch, also from another tab and when the browser stores nothing, and checks that a print is always light. And it fails when the page, `/feed.xml` or `/status.json` sets a cookie, stores something in the browser without a choice of theme or asks another host for anything. The rules come from IBM's [accessibility-checker-engine](https://github.com/IBMa/equal-access) (Apache 2.0). Run `npm ci` first. The first run downloads Chromium. What it needs is in `check-page/`, so the page itself gets no new package.
 
 ## License
 

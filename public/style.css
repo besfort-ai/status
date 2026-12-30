@@ -1,8 +1,18 @@
-/* Light theme only. Lime is for filled shapes, never for text. */
+/*
+  Light and dark. Lime is for filled shapes and, on dark, for lines; on light it is never used for text.
+  A browser without light-dark() gets the light page. What stands on lime or amber is dark in both.
+  To change a colour, change it in the first :root and, where it stands there too, in light-dark(), which wins.
+*/
 :root {
+  --page: #fff;
   --ink: #0a0a0a;
+  --paper: #f2f2ee;
+  --raised: #fff;
   --line: #dcdcd4;
   --mute: #4a4a45;
+  --track: #e6e6df;
+  --hover: #2c2c28;
+  --on-fill: #0a0a0a;
   --lime: #c6f432;
   --lime-line: #5f7a00;
   --amber: #f5a524;
@@ -11,6 +21,23 @@
   color-scheme: light;
   -webkit-text-size-adjust: 100%;
 }
+@supports (color: light-dark(#fff, #000)) {
+  :root {
+    color-scheme: light dark;
+    --page: light-dark(#fff, #0a0a0a);
+    --ink: light-dark(#0a0a0a, #f2f2ee);
+    --paper: light-dark(#f2f2ee, #1a1a18);
+    --raised: light-dark(#fff, #2d2d2a);
+    --line: light-dark(#dcdcd4, #353531);
+    --mute: light-dark(#4a4a45, #b9b9b0);
+    --track: light-dark(#e6e6df, #2d2d2a);
+    --hover: light-dark(#2c2c28, #dcdcd4);
+    --lime-line: light-dark(#5f7a00, #c6f432);
+  }
+  :root[data-theme="light"] { color-scheme: light; }
+  :root[data-theme="dark"] { color-scheme: dark; }
+}
+@media print { :root:root { color-scheme: light; } }
 @font-face {
   font-family: Inter;
   font-weight: 400 700;
@@ -30,16 +57,16 @@ body {
   max-width: 1040px;
   margin-inline: auto;
   padding: 12px;
-  background: #fff;
+  background: var(--page);
   color: var(--ink);
   font: 1.0625rem/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 /* The panel takes the colour of the overall state. */
-.intro { padding: 24px; border-radius: 20px; background: var(--lime); }
+.intro { padding: 24px; border-radius: 20px; background: var(--lime); color: var(--on-fill); }
 .intro.wait { background: var(--amber); }
 .intro.bad { background: var(--red); color: #fff; }
-.intro.old { background: #e6e6df; }
+.intro.old { background: var(--track); color: var(--ink); }
 .intro a { color: inherit; font-weight: 600; text-underline-offset: 4px; }
 .logo { display: block; width: 48px; margin-bottom: 40px; overflow: visible; }
 h1 { font: 600 clamp(2.25rem, 9vw, 4.75rem) / 1.02 var(--display); letter-spacing: -.04em; text-wrap: balance; }
@@ -61,13 +88,13 @@ h1, .service h2, .notes strong { overflow-wrap: anywhere; }
 .state.unknown::before { border: 1.5px solid #8b8b83; }
 .state.down, .state.work { padding: 3px 12px; border-radius: 99px; }
 .state.down { background: var(--red); color: #fff; }
-.state.work { background: var(--amber); }
+.state.work { background: var(--amber); color: var(--on-fill); }
 
 .bars { display: block; width: 100%; height: 34px; margin: 16px 0; }
 .good { fill: #a5d119; }
 .some { fill: var(--amber); }
 .bad { fill: var(--red); }
-.none { fill: #e6e6df; }
+.none { fill: var(--track); }
 .grey { fill: #8b8b83; }
 
 /* Below the bars: which end is today, and the days that weren't perfect. */
@@ -83,8 +110,8 @@ summary { padding-block: 8px; font-size: 0.9375rem; font-weight: 600; cursor: po
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th, td { padding: 4px 8px 4px 0; text-align: left; font-size: 0.9375rem; font-weight: 600; }
 th { color: var(--mute); font-size: 0.875rem; font-weight: 400; }
-button { padding: 10px 20px; border: 0; border-radius: 10px; background: var(--ink); color: #fff; font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }
-button:hover { background: #2c2c28; }
+button { padding: 10px 20px; border: 0; border-radius: 10px; background: var(--ink); color: var(--page); font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }
+button:hover { background: var(--hover); }
 button[aria-disabled] { background: var(--mute); cursor: default; }
 
 section { padding: 28px 0; }
@@ -103,14 +130,24 @@ section + .services { border-top: 1px solid var(--line); }
 .amounts li { padding: 12px 0; border-bottom: 1px solid var(--line); }
 .amounts strong { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .amounts .state { color: var(--ink); }
+.amounts .state.work { color: var(--on-fill); }
 .amounts .state.down { color: #fff; }
 .amounts .head > :first-child { min-width: 0; overflow-wrap: anywhere; }
-.meter { display: block; width: 100%; height: 8px; margin-top: 8px; border-radius: 99px; background: #e6e6df; }
+.meter { display: block; width: 100%; height: 8px; margin-top: 8px; border-radius: 99px; background: var(--track); }
 
-footer { display: flex; flex-wrap: wrap; column-gap: 24px; padding: 4px 12px 16px; font-size: 0.9375rem; }
+footer { display: flex; flex-wrap: wrap; align-items: center; column-gap: 24px; padding: 4px 12px 16px; font-size: 0.9375rem; }
 footer a { padding-block: 8px; color: var(--mute); text-decoration-color: var(--line); text-decoration-thickness: 1px; text-underline-offset: 4px; }
 footer a:hover { color: var(--ink); text-decoration-color: var(--lime-line); }
 :focus-visible { outline: 3px solid var(--lime-line); outline-offset: 2px; border-radius: 6px; }
+
+/* The switch for the theme, at the end of the footer. */
+.theme { display: flex; flex-wrap: wrap; margin-left: auto; padding: 3px; border-radius: 10px; background: var(--paper); }
+.theme[hidden] { display: none; }
+.theme button { min-height: 34px; padding: 0 12px; border-radius: 7px; background: transparent; color: var(--mute); font-weight: 500; }
+.theme button:hover { background: transparent; color: var(--ink); }
+.theme button[aria-pressed="true"] { background: var(--raised); color: var(--ink); }
+.theme button:focus-visible { outline-offset: 1px; }
+@supports not (color: light-dark(#fff, #000)) { .theme { display: none; } }
 
 @media (min-width: 760px) {
   body { padding: 20px; }
@@ -125,4 +162,11 @@ footer a:hover { color: var(--ink); text-decoration-color: var(--lime-line); }
 @media (max-width: 379px) {
   main { padding-inline: 4px; }
   th, td { padding-right: 4px; font-size: 0.8125rem; }
+}
+
+/* Forced colours drop backgrounds, so what only a fill shows gets a border or a system colour. */
+@media (forced-colors: active) {
+  .intro, .state.down, .state.work, .meter { border: 1px solid; }
+  .state.up::before { background: CanvasText; }
+  .theme button[aria-pressed="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; }
 }

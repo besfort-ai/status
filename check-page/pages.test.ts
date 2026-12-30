@@ -19,7 +19,7 @@ let token: string;
 before(async () => {
   browser = await chromium.launch();
   const style = await readFile(join(PUBLIC, 'style.css'), 'utf8');
-  schemes = style.includes('prefers-color-scheme') ? ['light', 'dark'] : ['light'];
+  schemes = /prefers-color-scheme|light-dark\(/.test(style) ? ['light', 'dark'] : ['light'];
 
   // A sign-in with a key of its own, which the Worker is told is the key of the team.
   const { privateKey, publicKey } = await generateKeyPair('RS256');
