@@ -49,6 +49,9 @@ main { padding: 8px 12px 0; }
 h2 { font: 600 1.3125rem/1.2 var(--display); letter-spacing: -.03em; }
 .service { padding: 28px 0; border-bottom: 1px solid var(--line); }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+/* A long word in a name breaks, so it can’t push the page or the state beside it out of the window. */
+.head > h2 { min-width: 0; }
+h1, .service h2, .notes strong { overflow-wrap: anywhere; }
 
 /* A small dot when all is well. Only what needs a look gets a filled label. */
 .state { display: inline-flex; align-items: center; gap: 8px; font-size: 0.9375rem; font-weight: 600; white-space: nowrap; }

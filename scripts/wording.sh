@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 
 pattern='\bM[0-9][a-z]?\b|\bt[0-9]{2,3}\b|\b(decisions?|milestones?|tasks?|sprints?) #?[0-9]+|\bmilestones?\b|\broadmap\b|coming (soon|in|with)\b|\b(comes|come|coming) (later|next)\b|\(later\)|\bfor now\b|\bTODO\b|\bFIXME\b'
 
-found=$(git ls-files -z -- . ':!scripts/wording.sh' ':!public/fonts/OFL.txt' ':!*.svg' ':!package-lock.json' |
+found=$(git ls-files -z -- . ':!scripts/wording.sh' ':!public/fonts/OFL.txt' ':!*.svg' ':!package-lock.json' ':!check-page/package-lock.json' |
   xargs -0 grep -nIiE "$pattern" /dev/null || true)
 if [ -n "$found" ]; then
   echo "$found"
