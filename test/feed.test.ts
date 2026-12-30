@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
-import { maintenance, notes, services, type Service } from '../src/config.ts';
+import { address, maintenance, name, notes, services, type Service } from '../src/config.ts';
 import worker, { type Env } from '../src/index.ts';
+import { escape } from '../src/layout.ts';
 import { database } from './d1.ts';
 
 const NOW = Date.parse('2027-01-10T12:00Z') / 1000;
@@ -37,7 +38,7 @@ const outage = (service: string, started: number, ended: number | null = null) =
 
 async function ask(path = '/feed.xml', method = 'GET', DB = db): Promise<Response> {
   kept.clear();
-  return worker.fetch!(new Request(`https://status.besfort.ai${path}`, { method }) as never, { DB } as Env, { waitUntil: () => undefined } as never);
+  return worker.fetch!(new Request(`${address}${path}`, { method }) as never, { DB } as Env, { waitUntil: () => undefined } as never);
 }
 
 /** Fails unless this is well-formed XML, as far as a feed needs: no declarations, comments or CDATA. */
@@ -87,7 +88,7 @@ test('without an outage it is a feed without entries, kept for a minute and with
   const { xml, updated, entries } = await feed();
   assert.deepEqual(entries, []);
   assert.match(xml, /<feed xmlns="http:\/\/www\.w3\.org\/2005\/Atom">/);
-  assert.match(xml, /<link rel="self" type="application\/atom\+xml" href="https:\/\/status\.besfort\.ai\/feed\.xml"\/>/);
+  assert.ok(xml.includes(`<link rel="self" type="application/atom+xml" href="${address}/feed.xml"/>`), xml);
   assert.ok(one(xml, 'id') && one(xml, 'title') && one(xml, 'name'));
   assert.equal(updated, at(NOW - 12 * HOUR));
 
@@ -99,8 +100,8 @@ test('without an outage it is a feed without entries, kept for a minute and with
 });
 
 test('a kept feed is answered without the database, and its browser keeps it for a minute only', async () => {
-  kept.set('https://status.besfort.ai/feed.xml', new Response('kept', { headers: { 'cache-control': 'max-age=14400' } }));
-  const response = await worker.fetch!(new Request('https://status.besfort.ai/feed.xml?again') as never, {} as Env, {} as never);
+  kept.set(`${address}/feed.xml`, new Response('kept', { headers: { 'cache-control': 'max-age=14400' } }));
+  const response = await worker.fetch!(new Request(`${address}/feed.xml?again`) as never, {} as Env, {} as never);
   assert.equal(await response.text(), 'kept');
   assert.equal(response.headers.get('cache-control'), 'public, max-age=60');
 });
@@ -249,7 +250,8 @@ test('when the database can’t be read, the answer is an error and never an emp
 
 test('the public page names the feed in its head and links it once at the bottom', async () => {
   const html = await (await ask('/')).text();
-  assert.match(html.split('</head>')[0]!, /<link rel="alternate" type="application\/atom\+xml" title="Besfort status" href="https:\/\/status\.besfort\.ai\/feed\.xml">/);
+  const head = html.split('</head>')[0]!;
+  assert.ok(head.includes(`<link rel="alternate" type="application/atom+xml" title="${escape(name)} status" href="${address}/feed.xml">`), head);
   assert.match(html, /<footer><a href="\/feed\.xml">Follow<\/a>/);
   assert.equal(html.split('>Follow</a>').length, 2);
 });

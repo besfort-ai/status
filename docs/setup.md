@@ -7,11 +7,97 @@ First [put your name and services in](../README.md#make-it-yours). Then do the f
 These steps create a [Worker](https://developers.cloudflare.com/workers/) and a [D1](https://developers.cloudflare.com/d1/) database in your Cloudflare account.
 
 1. Run `npx wrangler d1 create status`. In `wrangler.jsonc`, replace the `database_id` with the id it shows. If wrangler offers to change the file for you, say no.
-2. Run `npx wrangler d1 execute status --remote --file schema.sql`.
+2. Run `npx wrangler d1 execute DB --remote --file schema.sql`. `DB` stands for the database in `wrangler.jsonc`, whatever its name is.
 3. Run `npx wrangler deploy`.
 4. Connect your address to the Worker in the Cloudflare dashboard.
 
 The page shows the first result after a few minutes.
+
+## Bring your copy up to date
+
+The history is in your D1 database, and these steps keep it. Run them in the folder of your copy, on `main`, with `wrangler.jsonc` and `src/config.ts` as you use them. They are the same for each later update.
+
+1. [Save the history](#save-the-history-and-move-it) to a file.
+2. Commit your own changes, and keep a way back with `git branch -f before-update`. In a later update, this moves the branch to the version that you have now. Without git in the folder, run `git init -b main`, `git add .` and `git commit -m "My copy"` first.
+3. Get the new version. The first line is only for the first update, so leave it out when `git remote` already lists `upstream`:
+
+   ```sh
+   git remote add upstream https://github.com/besfort-ai/status.git
+   git fetch upstream
+   git merge --no-ff upstream/main
+   ```
+
+4. Keep what is yours, as described below, and commit.
+5. Run `npm ci` and `npm test`. The test names what is missing or wrong in `src/config.ts`.
+6. Run `npm run upgrade-db -- --remote`. It adds the tables and columns that your database doesn't have. It never deletes a row, and you can run it as often as you like. It asks before it changes the database at Cloudflare. With `--local` it does the same for the database of `npm run dev`.
+7. Run `npx wrangler deploy`.
+
+If your repo puts each push live by itself, do step 6 before you push.
+
+### What stays yours
+
+A merge can stop at a conflict in these files. Also look at what it changed in them without one, with `git diff before-update -- src public wrangler.jsonc`.
+
+- `src/config.ts`: keep your values, and take in what is new, such as a new list. It can be empty.
+- `src/logo.ts`: keep yours.
+- The pictures in `public/`: keep yours, for example with `git checkout --ours public/favicon.ico`. The picture for shared links has had other names. `og:image` in `src/page.ts` has the one that counts, so move your picture there, for example with `git add public/og-image.png` and `git mv -f public/og-image.png public/preview-3.png`.
+- The colors: take the new `public/style.css`, in a conflict with `git checkout --theirs public/style.css`, and put your colors into `:root` at its top again.
+- `wrangler.jsonc`: keep your `name`, `database_name` and `database_id`, and take in new lines.
+- `.github/workflows/deploy.yml`, if you use it: keep the name of your repo in it.
+
+### When git refuses to merge
+
+A copy made with "Use this template" or as a download shares no history with this repo, and git says `refusing to merge unrelated histories`. Take the new files instead of step 3, and then your own ones back:
+
+```sh
+git checkout upstream/main -- .
+git checkout before-update -- src/config.ts src/logo.ts wrangler.jsonc 'public/*.png' 'public/favicon.*'
+```
+
+Leave out `src/logo.ts` if your copy had none. This replaces every other file that you changed. `git diff before-update` shows what is different now, to take back your colors and other changes. Then add what is new to `src/config.ts`, commit and go on with step 5.
+
+### What to look at afterwards
+
+- The public page shows your name, logo, colors and services, and the days from before. Look again after 10 minutes: it must not say "No recent checks".
+- `/status.json` and `/feed.xml` answer.
+- On `/checks`, if you use it, the button for a test message works.
+
+A copy from before response times were stored has none for its old checks. Averages that include those checks are lower than they should be until the checks are too old to count.
+
+### Go back
+
+The database can stay as it is, because the version from before works with the added tables and columns. Deploy that version:
+
+```sh
+git switch before-update
+npm ci
+npx wrangler deploy
+```
+
+Then go back to your branch with `git switch main`. It still has the update. If your repo puts each push live, also undo it there, with `git revert -m 1 <commit of the merge>`, or without `-m 1` if you took the files instead. Revert that revert before you update again.
+
+## Save the history and move it
+
+This writes all tables and rows of your database into one file:
+
+```sh
+npx wrangler d1 export DB --remote --output ../status-history.sql
+```
+
+The database doesn't answer other requests while this runs. The file has everything that the page with all checks shows, so keep it private and out of your repo. `DB` is the name under which `wrangler.jsonc` has your database. With `--local` instead of `--remote`, these commands use the database on your computer.
+
+To put it into another database:
+
+1. Create one with `npx wrangler d1 create status-2`. In `wrangler.jsonc`, put its `database_name` and `database_id` in place of the old ones.
+2. Run `npx wrangler d1 execute DB --remote --file ../status-history.sql`. The database has to be empty, so don't run `schema.sql` before. With a table that is there already, the command stops with an error.
+3. Run `npm run upgrade-db -- --remote`, in case the file is from an older version.
+4. Run `npx wrangler deploy`.
+
+What is checked between the export and the deploy stays in the old database only, and a message about that time can come twice.
+
+### What isn't in the copy
+
+Neither your repo nor this file has the secrets: `TELEGRAM_TOKEN`, `TELEGRAM_CHAT`, `WEBHOOK_URL`, `WEBHOOK_KEY`, `ACCESS_TEAM`, `ACCESS_AUD`, `ACCESS_EMAIL`, `USAGE_ACCOUNT`, `USAGE_TOKEN`, `NUMBERS_KEY` and `MORE_SERVICES`. `npx wrangler secret list` shows which ones your Worker has, but not their values. A new database for the same Worker keeps them. In another Cloudflare account, set each one again, set up the sign-in of `/checks` and connect your address there, and turn off the old Worker so that it sends no more messages.
 
 ## Get messages on your phone
 
@@ -175,7 +261,7 @@ A program should also treat no answer as `unknown`.
 
 ## Add your own script to the page with all checks
 
-`/checks` can load one script of yours. Run `npx wrangler d1 execute status --remote --file schema.sql` once if your database has no table `extras`. Then add a row to it, with `checks` as `name` and the script as `body`. The script can read the results on the page as JSON from `/checks/results.json`, behind the same sign-in. Delete the row to remove the script, and load the page again after each change.
+`/checks` can load one script of yours. Run `npx wrangler d1 execute DB --remote --file schema.sql` once if your database has no table `extras`. Then add a row to it, with `checks` as `name` and the script as `body`. The script can read the results on the page as JSON from `/checks/results.json`, behind the same sign-in. Delete the row to remove the script, and load the page again after each change.
 
 The page shows new results every minute. Elements that your script adds directly to `main` or `body` stay. Your script can listen for these events on `document`:
 
@@ -194,7 +280,7 @@ You can get a message when your Cloudflare account has used 50% and 80% of the f
 
 The page with all checks can show numbers that a program of yours sends, such as how full a disk is or how much of a monthly allowance is used. Each one gets a bar. Nobody sees them without the sign-in, and they raise no alarm.
 
-1. Run `npx wrangler d1 execute status --remote --file schema.sql` once if your database has no table `extras`.
+1. Run `npx wrangler d1 execute DB --remote --file schema.sql` once if your database has no table `extras`.
 2. Make a long random key, in a file that only you can read:
 
    ```sh
