@@ -62,10 +62,11 @@ test('the files have the same security headers', () => {
 test('the page runs its theme script before the style sheet, and the policy allows just that one', async () => {
   const response = await visit('/');
   const html = await response.text();
-  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-  assert.equal(scripts.length, 1);
-  assert.ok(scripts[0]!.index < html.indexOf('/style.css'));
-  const hash = createHash('sha256').update(scripts[0]![1]!).digest('base64');
+  const [before, after, ...more] = html.split('<script>');
+  assert.ok(after);
+  assert.deepEqual(more, []);
+  assert.ok(!before!.includes('/style.css') && after.includes('/style.css'));
+  const hash = createHash('sha256').update(after.split('</script>')[0]!).digest('base64');
   assert.ok(response.headers.get('content-security-policy')!.endsWith(`; script-src 'sha256-${hash}'`), hash);
 });
 
