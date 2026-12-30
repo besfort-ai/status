@@ -9,6 +9,7 @@ Ours is live at [status.besfort.ai](https://status.besfort.ai).
 - Checks every two minutes, and again before it raises an alarm
 - One message when a service goes down, one when it is back, and a short summary every Monday
 - Uptime and outages of the last 90 days
+- A message before a certificate, domain or key runs out, on the day you enter
 - A second page only for you, with response times and the reason for each outage
 - No cookies and no trackers on the public page, and it works without JavaScript
 

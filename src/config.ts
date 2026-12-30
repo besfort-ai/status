@@ -30,6 +30,13 @@ export interface Note {
   text: string;
 }
 
+export interface Expiry {
+  /** What runs out, such as "Certificate of shop.example.com". */
+  what: string;
+  /** The day it stops working, exactly in the form 2027-01-31. */
+  on: string;
+}
+
 export const name = 'Besfort';
 export const address = 'https://status.besfort.ai';
 /** For search engines and shared links. */
@@ -53,3 +60,9 @@ export const maintenance: Maintenance[] = [];
  * or at the top of the page for 24 hours when there is none. It never changes the headline.
  */
 export const notes: Note[] = [];
+
+/**
+ * Certificates, domains, keys and other things that stop working on a known day. You get a message 14 days and
+ * 3 days before. The day is what you enter here: nothing checks it against the certificate or the domain.
+ */
+export const expiries: Expiry[] = [];

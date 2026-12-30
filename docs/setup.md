@@ -81,9 +81,21 @@ Planned maintenance goes into `src/config.ts` too. The service isn't checked in 
 
 `at` is optional and says when you entered it. The [feed](#let-people-follow-the-page) dates the maintenance with it, and without it with the start, which some readers can't handle while it is in the future.
 
-`npm test` also finds mistakes in `services` and `maintenance`, such as an id used twice, an address that doesn't start with `https://`, a time that isn't exactly in the form above, overlapping maintenance of one service or a text with more than 500 characters. It reads only `src/config.ts`, so maintenance can't name a service that is only in `MORE_SERVICES`.
+`npm test` also finds mistakes in `services`, `maintenance` and [`expiries`](#know-before-a-certificate-or-a-key-runs-out), such as an id used twice, an address that doesn't start with `https://`, a time that isn't exactly in the form above, overlapping maintenance of one service or a text with more than 500 characters. It reads only `src/config.ts`, so maintenance can't name a service that is only in `MORE_SERVICES`.
 
 After a change in `src/config.ts`, run `npm test` and then `npx wrangler deploy` again.
+
+## Know before a certificate or a key runs out
+
+A Worker can't see the certificate of a site it checks, so you enter the day yourself. Add it to `expiries` in `src/config.ts`, for a certificate, a domain, a key or anything else that stops working on a known day:
+
+```ts
+{ what: 'Certificate of shop.example.com', on: '2027-04-30' }
+```
+
+You get one message 14 days before and one 3 days before, from 07:00 UTC, and `/checks` shows each date with the days that are left. Nothing of this is on the public page. A date that you enter later than that gets one message at once.
+
+**The date is not checked against anything.** After you renew, put the new one in, and the warning ends by itself. When something is renewed automatically, its date changes too. `npm test` finds a date that isn't a real day in this form, but it can't tell whether it is the right one. A day in the past is accepted and shows as "Ran out".
 
 ## Tell visitors what is going on
 

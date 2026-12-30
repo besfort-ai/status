@@ -1,5 +1,5 @@
 // Made-up results, one set for each state of the pages.
-import { maintenance, notes, services, type Service } from '../src/config.ts';
+import { expiries, maintenance, notes, services, type Service } from '../src/config.ts';
 import type { Env } from '../src/index.ts';
 import { database } from '../test/d1.ts';
 
@@ -34,6 +34,7 @@ async function start(list: Service[], { ago = 60, down = [] as string[] } = {}) 
   services.splice(0, services.length, ...list);
   maintenance.length = 0;
   notes.length = 0;
+  expiries.length = 0;
   const db = env.DB = database();
   const today = now() - (now() % DAY);
   const add = (sql: string, ...values: (string | number | null)[]) => db.prepare(sql).bind(...values);
@@ -85,6 +86,11 @@ export const states: { name: string; public: string; checks: string; path?: stri
     name: 'six services with long names', public: 'Partial outage', checks: 'Partial outage, 2 of 6',
     async set() {
       await start(six, { down: ['notifications', 'api'] });
+      // Far away, close, today and past, with a name that has no space.
+      expiries.push(...[200, 10, 0, -1].map((days) => ({
+        what: days ? 'Certificate of search-and-recommendations.example.com' : 'Zertifikatsverlängerungsbenachrichtigungsschlüssel',
+        on: stamp(now() + days * DAY).slice(0, 10),
+      })));
       notes.push({ at: stamp(now() - 600), services: ['notifications', 'api', 'documents'], text: 'We are looking into it.' });
       maintenance.push({ from: stamp(now() + DAY), to: stamp(now() + DAY + HOUR), services: six.map(({ id }) => id), text: 'A new version.' });
     },

@@ -1,10 +1,11 @@
-import { name as owner, type Service } from './config.ts';
+import { name as owner, type Expiry, type Service } from './config.ts';
+import { daysLeft, isExpiry } from './expiry.ts';
 import { bars, escape, layout, pill, recent, STALE, stateOf, sum, uptime, type State, type Tone } from './layout.ts';
 import { inPercent, OLD, type Item, type Numbers } from './numbers.ts';
 import type { History, Kind, Message, Outage, Slot } from './store.ts';
 import { amount, isUsage, percentUsed, share, type Usage } from './usage.ts';
 import { waits, WAYS, waysOf, type Way } from './ways.ts';
-import { clockIn, duration, timeIn } from './words.ts';
+import { clockIn, duration, fullDay, timeIn } from './words.ts';
 
 const KINDS: Record<Kind, string> = { alarm: 'Alarm', week: 'Weekly summary', test: 'Test' };
 
@@ -17,7 +18,7 @@ const response = (slots: Slot[]) => {
 };
 
 /** The page behind the sign-in: every check with its technical details, and the messages that went out. */
-export function checksPage({ history, messages, ways = waysOf({}), all, usage, numbers, services, shown, working, broken, now, zone, version, data }: {
+export function checksPage({ history, messages, ways = waysOf({}), all, usage, numbers, expiries = [], services, shown, working, broken, now, zone, version, data }: {
   history: History;
   messages: Message[];
   /** The ways for messages that are set. Only Telegram when left out. */
@@ -28,6 +29,8 @@ export function checksPage({ history, messages, ways = waysOf({}), all, usage, n
   usage?: { items: Usage[] | undefined } | undefined;
   /** The list you sent. Left out when there is none. */
   numbers?: Numbers | undefined;
+  /** The dates you entered. */
+  expiries?: Expiry[];
   services: Service[];
   /** Ids of the services on the public page. */
   shown: string[];
@@ -103,12 +106,25 @@ export function checksPage({ history, messages, ways = waysOf({}), all, usage, n
   const more = messages.length <= SHOWN ? ''
     : all ? '<a href="/checks#messages">Show less</a>' : '<a href="/checks?messages=all#messages">Show more</a>';
 
-  const outages = history.outages.filter((item) => !isUsage(item));
+  const outages = history.outages.filter((item) => !isUsage(item) && !isExpiry(item));
   const amounts = usage && `<section>
       <h2>Free amounts at Cloudflare</h2>
       ${!usage.items ? '<p class="quiet">Can’t be read right now. You get a message once this has lasted an hour.</p>' : `<p class="quiet">You get a message at 50% and at 80%.</p>
       <ul class="amounts" role="list">${usage.items.map((item) => `<li class="head"><span>${item.name}<br><strong>${amount(item)}</strong></span><span class="state ${share(item) >= 80 ? 'down' : share(item) >= 50 ? 'work' : 'up'}">${escape(percentUsed(item))}</span></li>`).join('')}</ul>`}
     </section>`;
+
+  const date = ({ what, on }: Expiry) => {
+    const left = daysLeft(on, now);
+    const state = left <= 3 ? 'down' : left <= 14 ? 'work' : 'up';
+    const words = left < 0 ? 'Ran out' : left === 0 ? 'Today' : left === 1 ? '1 day left' : `${left} days left`;
+    return `<li class="head"><span><strong>${escape(what)}</strong><br>${fullDay(Date.parse(on) / 1000)}</span><span class="state ${state}">${words}</span></li>`;
+  };
+  // Days in this form sort like the text they are.
+  const dates = expiries.length ? `<section>
+      <h2>Running out</h2>
+      <p class="quiet">You get a message 14 days and 3 days before. The days are the ones you entered.</p>
+      <ul class="amounts" role="list">${[...expiries].sort((a, b) => a.on.localeCompare(b.on)).map(date).join('')}</ul>
+    </section>` : '';
 
   const old = !!numbers && numbers.received < now - OLD;
   const number = (item: Item) => {
@@ -138,6 +154,7 @@ export function checksPage({ history, messages, ways = waysOf({}), all, usage, n
     intro: `${checked ? `Last check: ${time(checked)}, ${ago(checked)}` : 'The first check runs within a few minutes.'}<br>Page from <span class="from">${time(now)}</span>, ${escape(zone)} time`,
     main: `${broken ? '<section><h2>The list of further checks is not valid</h2><p class="quiet">MORE_SERVICES has to be a JSON list, and each entry needs its own <code>id</code>, a <code>name</code> and a <code>url</code>. Until then only the services on the public page are checked.</p></section>' : ''}
     <ul class="services" role="list">${rows.map(({ html }) => html).join('')}</ul>
+    ${dates}
     <section class="messages" id="messages">
       <div class="head"><h2>${onlyTelegram ? 'Messages to your phone' : 'Messages'}</h2><form method="post" action="/checks/test"><button>Send a test</button></form></div>
       <p class="quiet">Accepted means that ${onlyTelegram ? 'Telegram took the message' : 'Telegram took the message, or that your webhook answered without an error'}. A summary comes every Monday. If none came, send a test.</p>

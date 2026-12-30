@@ -19,6 +19,10 @@ export function clockIn(timeZone: string, now: number): (seconds: number) => str
 }
 export const day = (seconds: number) => dayFormat.format(seconds * 1000);
 
+const fullDayFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+/** With the year, for a day that can be far away. */
+export const fullDay = (seconds: number) => fullDayFormat.format(seconds * 1000);
+
 export function duration(seconds: number): string {
   const minutes = Math.max(1, Math.round(seconds / 60));
   if (minutes < 60) return `${minutes} min`;

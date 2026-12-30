@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { timingSafeEqual } from 'node:crypto';
 import { before, beforeEach, test } from 'node:test';
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey } from 'jose';
-import { maintenance, notes, services } from '../src/config.ts';
+import { expiries, maintenance, notes, services } from '../src/config.ts';
 import worker, { planned, run, type Env } from '../src/index.ts';
 import { page } from '../src/page.ts';
 import { status } from '../src/status.ts';
@@ -53,6 +53,7 @@ beforeEach(() => {
   used = {};
   maintenance.length = 0;
   notes.length = 0;
+  expiries.length = 0;
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     if (url.startsWith('https://api.telegram.org/')) {
       if (!phone) return new Response('', { status: 500 });
@@ -1243,3 +1244,98 @@ for (const [when, back] of [['during', 20], ['after', 70]] as const) {
     assert.deepEqual(await times(), [[START, START + 300]]);
   });
 }
+
+/** Runs a round at a time such as 2027-01-31T07:00Z. */
+const roundAt = (time: string) => run(env, Date.parse(time) / 1000, 0);
+const warnings = () => about(/⏳/).map((text) => text.split('\n')[0]);
+const certificate = { what: 'Certificate of shop.example.com', on: '2027-01-31' };
+
+test('a date warns once 14 days before and once 3 days before, from 07:00 UTC', async () => {
+  expiries.push(certificate);
+  await roundAt('2027-01-17T06:58Z');
+  assert.deepEqual(warnings(), []);
+  await roundAt('2027-01-17T07:00Z');
+  await roundAt('2027-01-17T07:02Z');
+  await roundAt('2027-01-28T06:58Z');
+  assert.deepEqual(warnings(), ['⏳ Certificate of shop.example.com: runs out in 14 days, on 31 Jan 2027.']);
+  assert.match(about(/⏳/)[0]!, /\nhttps:.*\/checks$/);
+  for (const time of ['2027-01-28T07:00Z', '2027-01-30T07:00Z', '2027-01-31T07:00Z', '2027-02-01T07:00Z', '2027-06-01T07:00Z']) await roundAt(time);
+  assert.deepEqual(warnings().slice(1), ['⏳ Certificate of shop.example.com: runs out in 3 days, on 31 Jan 2027.']);
+});
+
+for (const [when, time, words] of [
+  ['the day before', '2027-01-30T12:00Z', 'runs out tomorrow, on 31 Jan 2027'],
+  ['on the day itself', '2027-01-31T12:00Z', 'runs out today, on 31 Jan 2027'],
+  ['after the end', '2027-02-02T12:00Z', 'ran out on 31 Jan 2027'],
+] as const) {
+  test(`a date that is first seen ${when} gets one warning`, async () => {
+    expiries.push(certificate);
+    await roundAt(time);
+    await roundAt(time.replace('12:00', '12:02'));
+    assert.deepEqual(warnings(), [`⏳ Certificate of shop.example.com: ${words}.`]);
+  });
+}
+
+test('a warning that nobody accepted is sent again, also after the end', async () => {
+  expiries.push(certificate);
+  phone = false;
+  await roundAt('2027-01-28T07:00Z');
+  await roundAt('2027-02-01T07:00Z');
+  assert.deepEqual(warnings(), []);
+  phone = true;
+  await roundAt('2027-02-01T07:02Z');
+  await roundAt('2027-02-01T07:04Z');
+  assert.deepEqual(warnings(), ['⏳ Certificate of shop.example.com: ran out on 31 Jan 2027.']);
+});
+
+test('a renewed date ends the warning without a message, and warns again in time', async () => {
+  expiries.push(certificate);
+  phone = false;
+  await roundAt('2027-01-17T07:00Z');
+  expiries[0] = { ...certificate, on: '2027-05-01' };
+  phone = true;
+  await roundAt('2027-01-18T12:00Z');
+  await roundAt('2027-01-18T12:02Z');
+  assert.deepEqual(warnings(), []);
+  assert.equal((await read(env.DB, START)).outages.length, 0);
+  await roundAt('2027-04-17T07:00Z');
+  assert.deepEqual(warnings(), ['⏳ Certificate of shop.example.com: runs out in 14 days, on 1 May 2027.']);
+  expiries.length = 0;
+  await roundAt('2027-04-17T07:02Z');
+  assert.equal((await read(env.DB, START)).outages.length, 0);
+  assert.equal(sent.filter((text) => text.includes('🟢 Certificate')).length, 0);
+});
+
+test('the change to summer time moves no warning', async () => {
+  // The clocks in Europe change on 28 March 2027, between the two warnings.
+  expiries.push({ what: 'Domain', on: '2027-04-08' });
+  await roundAt('2027-03-25T06:58Z');
+  assert.deepEqual(warnings(), []);
+  await roundAt('2027-03-25T07:00Z');
+  assert.equal(warnings().length, 1);
+  await roundAt('2027-04-05T06:58Z');
+  assert.equal(warnings().length, 1);
+  await roundAt('2027-04-05T07:00Z');
+  assert.deepEqual(warnings(), [
+    '⏳ Domain: runs out in 14 days, on 8 Apr 2027.',
+    '⏳ Domain: runs out in 3 days, on 8 Apr 2027.',
+  ]);
+});
+
+test('the dates stand on the page with all checks, and nowhere in public', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const inDays = (days: number) => new Date((now + days * 86400) * 1000).toISOString().slice(0, 10);
+  expiries.push({ what: 'Domain <main>', on: inDays(200) }, { what: 'Deploy key', on: inDays(2) }, { what: 'Old key', on: inDays(-1) });
+  await run(env, now, 0);
+  const jwt = await token();
+  const html = await (await visit('/checks', { jwt })).text();
+  assert.match(html, /<h2>Running out<\/h2>.*Old key.*Ran out.*Deploy key.*2 days left.*Domain &#60;main&#62;.*200 days left/s);
+  assert.match(html, /<h1>All systems operational<\/h1>/);
+  assert.match(html, /Outages in the last 90 days<\/h2><p class="quiet">None\./);
+  const data = await (await visit('/checks/results.json', { jwt })).json() as { outages: unknown[]; expiries: unknown[] };
+  assert.deepEqual(data.outages, []);
+  assert.deepEqual(data.expiries[0], { what: 'Old key', on: inDays(-1), daysLeft: -1 });
+  for (const path of ['/', '/status.json', '/feed.xml']) {
+    assert.doesNotMatch(await (await visit(path)).text(), /Deploy key|Old key|Domain &|expiry/, path);
+  }
+});
