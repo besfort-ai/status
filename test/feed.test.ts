@@ -252,6 +252,6 @@ test('the public page names the feed in its head and links it once at the bottom
   const html = await (await ask('/')).text();
   const head = html.split('</head>')[0]!;
   assert.ok(head.includes(`<link rel="alternate" type="application/atom+xml" title="${escape(name)} status" href="${address}/feed.xml">`), head);
-  assert.match(html, /<footer><a href="\/feed\.xml">Follow<\/a>/);
-  assert.equal(html.split('>Follow</a>').length, 2);
+  assert.match(html, /<footer><a href="\/feed\.xml">RSS \/ Atom<\/a>/);
+  assert.equal(html.split('>RSS / Atom</a>').length, 2);
 });

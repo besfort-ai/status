@@ -1,4 +1,4 @@
-// The public page without JavaScript, with a keyboard, with large text, without motion and without traces.
+// The public page without JavaScript, with a keyboard, with large text, without motion, without traces and in each theme.
 import assert from 'node:assert/strict';
 import { after, before, test, type TestContext } from 'node:test';
 import { chromium, type Browser, type BrowserContextOptions, type Page } from 'playwright';
@@ -76,10 +76,13 @@ test('everything can be read without JavaScript', (context) => eachPage(context,
 }));
 
 test('the keyboard reaches and uses everything', (context) => eachPage(context, async (inner, db) => {
-  for (const width of [1280, 320]) {
-    await inner.test(`at ${width} pixels`, () => open('/', { viewport: { width, height: 800 }, db }, async (page) => {
-      assert.deepEqual(await keyboard(page), []);
-    }));
+  // In both, because the contrast of the outline around the focus differs.
+  for (const colorScheme of ['light', 'dark'] as const) {
+    for (const width of [1280, 320]) {
+      await inner.test(`${colorScheme} at ${width} pixels`, () => open('/', { viewport: { width, height: 800 }, colorScheme, db }, async (page) => {
+        assert.deepEqual(await keyboard(page), []);
+      }));
+    }
   }
 }));
 
@@ -132,4 +135,156 @@ test('no cookie, nothing stored and no other host', (context) => eachPage(contex
       }
     });
   }
+}));
+
+const color = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+const press = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).press('Enter');
+
+/** The browser of this test puts no page aside, so this sends the event of a page that comes back. */
+const comeBack = (page: Page) => page.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+
+/** What the visitor sees of the theme, and what the browser keeps of it. */
+const theme = async (page: Page) => ({
+  page: await color(page),
+  ...await page.evaluate(() => ({
+    chosen: document.documentElement.dataset.theme ?? null,
+    kept: localStorage.getItem('theme'),
+    pressed: [...document.querySelectorAll('.theme [aria-pressed="true"]')].map((button) => button.textContent),
+  })),
+});
+
+/** The colours of the page on a light and on a dark system. A choice has to look the same as a system that is set to it. */
+async function colors() {
+  await states[0]!.set();
+  const light = await open('/', { colorScheme: 'light' }, color);
+  const dark = await open('/', { colorScheme: 'dark' }, color);
+  assert.notEqual(light, dark);
+  return { light, dark };
+}
+
+for (const [system, other, name] of [['light', 'dark', 'Dark'], ['dark', 'light', 'Light']] as const) {
+  test(`on a ${system} system, “${name}” stays after loading again, and “System” forgets it`, async () => {
+    const shades = await colors();
+    await open('/', { colorScheme: system }, async (page) => {
+      const errors = watch(page);
+      const follows = { chosen: null, kept: null, page: shades[system], pressed: ['System'] };
+      const chosen = { chosen: other, kept: other, page: shades[other], pressed: [name] };
+      assert.deepEqual(await theme(page), follows);
+      await press(page, name);
+      assert.deepEqual(await theme(page), chosen);
+      await page.reload();
+      assert.deepEqual(await theme(page), chosen);
+      // Paper is white, so a print is light whatever is chosen.
+      await page.emulateMedia({ media: 'print' });
+      assert.deepEqual(await theme(page), { ...chosen, page: shades.light });
+      await page.emulateMedia({ media: 'screen' });
+      assert.deepEqual(await theme(page), chosen);
+      await page.getByRole('button', { name: 'System' }).press('Space');
+      assert.deepEqual(await theme(page), follows);
+      assert.deepEqual(errors, []);
+    });
+  });
+}
+
+test('an open page follows a theme chosen or forgotten in another tab', async () => {
+  const shades = await colors();
+  await open('/', { colorScheme: 'light' }, async (page) => {
+    const tab = await page.context().newPage();
+    await tab.goto(page.url());
+    for (const [name, chosen, shade] of [['Dark', 'dark', shades.dark], ['Light', 'light', shades.light], ['System', null, shades.light]] as const) {
+      await press(tab, name);
+      // The browser tells the other tab a moment later.
+      await page.locator('.theme [aria-pressed="true"]', { hasText: name }).waitFor({ timeout: 5000 });
+      assert.deepEqual(await theme(page), { chosen, kept: chosen, page: shade, pressed: [name] });
+    }
+  });
+});
+
+test('a page that comes back with the back button reads the chosen theme again', async () => {
+  const shades = await colors();
+  await open('/', { colorScheme: 'light' }, async (page) => {
+    // A page the browser had put aside hears nothing of a choice made meanwhile. Like a change by the page itself,
+    // which sends no event to it either. The browser of this test puts no page aside, so the test sends the event.
+    const back = (kept: string | null) => page.evaluate((value) => {
+      if (value === null) localStorage.removeItem('theme');
+      else localStorage.setItem('theme', value);
+      dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    }, kept);
+    await back('dark');
+    assert.deepEqual(await theme(page), { chosen: 'dark', kept: 'dark', page: shades.dark, pressed: ['Dark'] });
+    await back(null);
+    assert.deepEqual(await theme(page), { chosen: null, kept: null, page: shades.light, pressed: ['System'] });
+  });
+});
+
+test('the theme switch also works when the browser keeps nothing', async () => {
+  const shades = await colors();
+  await open('/', { colorScheme: 'light' }, async (page) => {
+    const errors = watch(page);
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('refused', 'SecurityError'); } });
+    });
+    await page.reload();
+    assert.equal(await page.evaluate(() => { try { return !!localStorage; } catch { return 'refused'; } }), 'refused');
+    const pressed = page.locator('.theme [aria-pressed="true"]');
+    for (const [name, shade] of [['System', shades.light], ['Dark', shades.dark], ['Light', shades.light], ['System', shades.light]] as const) {
+      await press(page, name);
+      assert.deepEqual([await color(page), await pressed.allInnerTexts()], [shade, [name]]);
+    }
+    // The choice lasts until the page closes, also when it comes back with the back button.
+    await press(page, 'Dark');
+    await comeBack(page);
+    assert.deepEqual([await color(page), await pressed.allInnerTexts()], [shades.dark, ['Dark']]);
+    await page.reload();
+    assert.deepEqual([await color(page), await pressed.allInnerTexts()], [shades.light, ['System']]);
+    assert.deepEqual(errors, []);
+  });
+});
+
+test('a choice the browser can’t save stays when the page comes back', async () => {
+  const shades = await colors();
+  await open('/', { colorScheme: 'light' }, async (page) => {
+    // As when the storage is full: what was saved before can still be read.
+    await page.evaluate(() => {
+      localStorage.setItem('theme', 'light');
+      Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); };
+    });
+    await press(page, 'Dark');
+    await comeBack(page);
+    assert.deepEqual(await theme(page), { chosen: 'dark', kept: 'light', page: shades.dark, pressed: ['Dark'] });
+  });
+});
+
+test('forced colours keep what only a fill shows', (context) => eachPage(context, async (_, db) => {
+  await open('/', { forcedColors: 'active', db }, async (page) => {
+    const styles = (selector: string, pseudo?: string) => page.locator(selector).evaluateAll((elements, part) => elements.map((element) => {
+      const { backgroundColor, color, borderTopColor, borderTopStyle, borderTopWidth } = getComputedStyle(element, part);
+      // What can be seen: a transparent part shows the colour behind it.
+      const clear = (fill: string) => /^rgba\(.*, 0\)$/.test(fill);
+      let fill = backgroundColor;
+      for (let behind: Element | null = element; behind && clear(fill); behind = behind.parentElement) fill = getComputedStyle(behind).backgroundColor;
+      return { fill, text: color, edge: borderTopColor, border: borderTopStyle !== 'none' && parseFloat(borderTopWidth) >= 1 };
+    }), pseudo);
+    const behind = (await styles('body'))[0]!.fill;
+
+    // The panel, and the label of a service that is down or in maintenance.
+    const framed = await styles('.intro, .state.down, .state.work');
+    assert.ok(framed.length);
+    for (const { border, edge } of framed) assert.ok(border && edge !== behind, 'no border that can be seen');
+
+    // The dot of a service that works.
+    const dots = await styles('.service .state.up', '::before');
+    if (await page.title().then((title) => title.startsWith('All systems operational'))) assert.equal(dots.length, services.length);
+    for (const { fill } of dots) assert.notEqual(fill, behind, 'the dot can’t be seen');
+
+    // The chosen theme, also after another choice.
+    for (const name of ['System', 'Dark']) {
+      await page.getByRole('button', { name }).click();
+      const [chosen, ...more] = await styles('.theme [aria-pressed="true"]');
+      const others = await styles('.theme [aria-pressed="false"]');
+      assert.deepEqual([more.length, others.length], [0, 2]);
+      assert.notEqual(chosen!.fill, chosen!.text);
+      for (const { fill } of others) assert.notEqual(fill, chosen!.fill, `“${name}” doesn’t look chosen`);
+    }
+  });
 }));

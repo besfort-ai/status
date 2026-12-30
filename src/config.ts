@@ -42,7 +42,10 @@ export const address = 'https://status.besfort.ai';
 /** For search engines and shared links. */
 export const description = 'Live status of Besfort, and past outages.';
 /** At the bottom of the public page. */
-export const links = { 'besfort.ai': 'https://besfort.ai', Privacy: 'https://besfort.ai/privacy' };
+export const links = {
+  'besfort.ai': 'https://besfort.ai', Privacy: 'https://besfort.ai/privacy',
+  Security: 'https://besfort.ai/security', GitHub: 'https://github.com/besfort-ai',
+};
 
 /** The services on the page. Others can be checked without being shown, see docs/setup.md. */
 export const services: Service[] = [

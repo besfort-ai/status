@@ -130,6 +130,6 @@ export function page(history: History, now: number): string {
     main: `${top}${planned}
     <ul class="services" role="list">${items.join('')}</ul>
     ${section('Outages in the last 90 days', outages.map((outage) => outageRow(outage, outage.ended === null ? [] : about(outage))))}`,
-    footer: `<a href="/feed.xml">Follow</a>${footer}`,
+    footer: `<a href="/feed.xml">RSS / Atom</a><a href="/status.json">JSON</a>${footer}`,
   });
 }

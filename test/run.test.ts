@@ -324,7 +324,7 @@ test('the checks page loads your own script only when there is one', async () =>
   const html = await page.text();
   assert.match(html, /<script src="\/checks\.js" defer><\/script>\s*<script src="\/checks\/extra\.js" defer blocking="render"><\/script>/);
   assert.equal(JSON.parse(/id="results">(.*?)<\/script>/.exec(html)![1]!).services[0].id, 'website');
-  assert.match(page.headers.get('content-security-policy')!, /script-src 'self'; connect-src 'self'$/);
+  assert.match(page.headers.get('content-security-policy')!, /script-src 'self' 'sha256-[A-Za-z0-9+\/]{43}='; connect-src 'self'$/);
   const script = await visit('/checks/extra.js', { jwt });
   assert.equal(await script.text(), 'alert(1)');
   assert.match(script.headers.get('content-type')!, /^text\/javascript/);

@@ -11,6 +11,7 @@ import { plannedAt } from './planned.ts';
 import { results } from './results.ts';
 import { status, unknownStatus } from './status.ts';
 import { cleanUp, DAY, endAtMaintenance, extra, hasExtra, HOUR, inTime, mark, markTold, messages, note, read, save, statesSince, untold, type Outage } from './store.ts';
+import { themeHash } from './theme.ts';
 import { alarms, isUsage, UNREAD, usage, type UsageEnv } from './usage.ts';
 import { outcome, told, waits, waysOf, type Note, type Way, type WaysEnv } from './ways.ts';
 import { monday, summary } from './week.ts';
@@ -27,13 +28,16 @@ const HEADERS = {
   'strict-transport-security': 'max-age=31536000',
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'strict-origin-when-cross-origin',
+  'x-frame-options': 'DENY',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+  'cross-origin-opener-policy': 'same-origin',
 };
 const policy = (forms: string) =>
   `default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action ${forms}; frame-ancestors 'none'`;
-const PUBLIC = { ...HEADERS, 'cache-control': 'public, max-age=60', 'content-security-policy': policy("'none'") };
+const PUBLIC = { ...HEADERS, 'cache-control': 'public, max-age=60', 'content-security-policy': `${policy("'none'")}; script-src '${themeHash}'` };
 const PRIVATE = {
   ...HEADERS, 'cache-control': 'private, no-store',
-  'content-security-policy': `${policy("'self'")}; script-src 'self'; connect-src 'self'`,
+  'content-security-policy': `${policy("'self'")}; script-src 'self' '${themeHash}'; connect-src 'self'`,
 };
 
 const FAILED = { ...PUBLIC, 'cache-control': 'no-store', 'retry-after': '120' };
