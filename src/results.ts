@@ -1,4 +1,5 @@
-import type { Service } from './config.ts';
+import type { Expiry, Service } from './config.ts';
+import { daysLeft, isExpiry } from './expiry.ts';
 import { recent, STALE, stateOf, sum, type State } from './layout.ts';
 import type { Numbers } from './numbers.ts';
 import type { History, Message, Slot } from './store.ts';
@@ -19,11 +20,12 @@ const span = (slots: Slot[]) => ({
 });
 
 /** What the page with all checks shows, as data for another program. Times are UTC. */
-export function results({ history, messages, usage, numbers, services, shown, working, broken, now }: {
+export function results({ history, messages, usage, numbers, expiries = [], services, shown, working, broken, now }: {
   history: History;
   messages: Message[];
   usage?: { items: Usage[] | undefined } | undefined;
   numbers?: Numbers | undefined;
+  expiries?: Expiry[];
   services: Service[];
   shown: string[];
   working: string[];
@@ -54,7 +56,7 @@ export function results({ history, messages, usage, numbers, services, shown, wo
         days: days.map((slot) => ({ day: day(slot.at), ...span([slot]) })),
       };
     }),
-    outages: history.outages.filter((item) => !isUsage(item)).map(({ service, started, ended, reason, told_down, told_up }) => ({
+    outages: history.outages.filter((item) => !isUsage(item) && !isExpiry(item)).map(({ service, started, ended, reason, told_down, told_up }) => ({
       service,
       name: services.find(({ id }) => id === service)?.name ?? service,
       started: iso(started),
@@ -63,6 +65,8 @@ export function results({ history, messages, usage, numbers, services, shown, wo
       alarmAccepted: !!told_down,
       allClearAccepted: !!told_up,
     })),
+    /** The dates you entered, the closest first. `daysLeft` is below 0 when the day has passed. */
+    expiries: [...expiries].sort((a, b) => a.on.localeCompare(b.on)).map(({ what, on }) => ({ what, on, daysLeft: daysLeft(on, now) })),
     messages: messages.map(({ sent, kind, text, accepted }) => {
       const acceptedBy = WAYS.filter((way) => accepted & way.accepted).map(({ id }) => id);
       return { sent: iso(sent), kind, text, accepted: acceptedBy.length > 0, acceptedBy };

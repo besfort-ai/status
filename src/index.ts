@@ -2,7 +2,8 @@ import { signedIn, type AccessEnv } from './access.ts';
 import { databaseDown, message } from './alarm.ts';
 import { check } from './check.ts';
 import { checksPage } from './checks.ts';
-import { address, maintenance, services, type Service } from './config.ts';
+import { address, expiries, maintenance, services, type Service } from './config.ts';
+import { expiryWarnings } from './expiry.ts';
 import { feed } from './feed.ts';
 import { maySend, readNumbers, receive, type NumbersEnv } from './numbers.ts';
 import { page, unavailable } from './page.ts';
@@ -166,7 +167,7 @@ async function tellNews(env: Env, found: Outage[], all: Service[], now: number, 
     known.push(...news.filter((outage) => toldLately(way, outage)).map((outage): [Way, Outage] => [way, outage]));
     const fresh = news.filter((outage) => !toldLately(way, outage)).slice(0, Math.floor(LINES / ways.length));
     if (!fresh.length) continue;
-    const text = message(fresh, all);
+    const text = message(fresh, all, now);
     lists.set(text, { fresh, ways: [...lists.get(text)?.ways ?? [], way] });
   }
   const accepted = (await Promise.all([...lists].map(async ([text, { fresh, ways }]) => {
@@ -216,6 +217,7 @@ export async function run(env: Env, now: number, pause?: number): Promise<void> 
     ...paused.map(({ id }) => twice(() => env.DB.batch(endings(env.DB, id, now)), pause)),
     // A list that can't be read is reported like an outage, with one message now and one when it is right again.
     twice(() => mark(env.DB, 'MORE_SERVICES', broken ? 'The list is not valid, so its services are not checked' : '', now).run(), pause),
+    twice(() => env.DB.batch(expiryWarnings(env.DB, expiries, now)), pause),
     ...(now % 600 < 120 ? [twice(() => watchUsage(env, now, reading), pause)] : []),
   ]);
   for (const result of saved) if (result.status === 'rejected') console.error('Not written down', result.reason);
@@ -267,7 +269,7 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
     readNumbers(env.DB),
   ]);
   const found = {
-    history, messages: sent, ways: waysOf(env), usage: env.USAGE_TOKEN ? { items } : undefined, numbers, services: all, broken, now,
+    history, messages: sent, ways: waysOf(env), usage: env.USAGE_TOKEN ? { items } : undefined, numbers, services: all, broken, now, expiries,
     shown: services.map(({ id }) => id),
     working: all.map(({ id }) => id).filter((id) => planned(id, now)),
   };

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { maintenance, services, type Maintenance, type Service } from '../src/config.ts';
-import { isTime } from './time.ts';
+import { expiries, maintenance, services, type Expiry, type Maintenance, type Service } from '../src/config.ts';
+import { isDay, isTime } from './time.ts';
 
 /** As many as the page can check. */
 const MOST = 6;
 const LONGEST = 500;
+const LONGEST_WHAT = 100;
 
 /** What is wrong with the services, one line for each mistake. */
 function serviceMistakes(list: Service[]): string[] {
@@ -52,6 +53,25 @@ function maintenanceMistakes(list: Maintenance[], known: Service[]): string[] {
     ].map((mistake) => `Maintenance ${index + 1}: ${mistake}.`);
   });
 }
+
+/** What is wrong with the dates that run out, one line for each mistake. A day in the past is not one. */
+function expiryMistakes(list: Expiry[]): string[] {
+  return list.flatMap(({ what, on }, index) => {
+    const length = [...what].length;
+    const first = list.findIndex((other) => other.what === what && other.on === on);
+    return [
+      ...(what.trim() ? [] : ['"what" is empty. Say what runs out']),
+      ...(what.includes('\n') ? ['"what" has to be one line'] : []),
+      ...(length > LONGEST_WHAT ? [`"what" has ${length} characters. It can have at most ${LONGEST_WHAT}`] : []),
+      ...(isDay(on) ? [] : [`"on" is "${on}". It has to be a day like 2027-01-31`]),
+      ...(first < index ? [`it is the same as date ${first + 1}. Once is enough`] : []),
+    ].map((mistake) => `Date ${index + 1}: ${mistake}.`);
+  });
+}
+
+test('the dates that run out in src/config.ts have no mistake', () => {
+  assert.deepEqual(expiryMistakes(expiries), []);
+});
 
 test('the services in src/config.ts have no mistake', () => {
   assert.deepEqual(serviceMistakes(services), []);
@@ -153,4 +173,24 @@ test('maintenance without text', () => {
 
 test('maintenance with a text over 500 characters', () => {
   assert.deepEqual(ofWork({ text: 'a'.repeat(501) }), ['Maintenance 1: the text has 501 characters. It can have at most 500.']);
+});
+
+const domain: Expiry = { what: 'Domain', on: '2027-01-31' };
+const ofExpiry = (change: Partial<Expiry>) => expiryMistakes([{ ...domain, ...change }]);
+
+test('a date that has passed is not a mistake', () => {
+  assert.deepEqual(ofExpiry({ on: '2020-02-29' }), []);
+});
+
+test('a date that is not a day', () => {
+  for (const on of ['', '2027-02-30', '31.01.2027', '2027-1-31', '2027-01-31T00:00Z']) {
+    assert.deepEqual(ofExpiry({ on }), [`Date 1: "on" is "${on}". It has to be a day like 2027-01-31.`]);
+  }
+});
+
+test('a date without a fitting name, and one entered twice', () => {
+  assert.deepEqual(ofExpiry({ what: ' ' }), ['Date 1: "what" is empty. Say what runs out.']);
+  assert.deepEqual(ofExpiry({ what: 'a\nb' }), ['Date 1: "what" has to be one line.']);
+  assert.deepEqual(ofExpiry({ what: 'a'.repeat(101) }), ['Date 1: "what" has 101 characters. It can have at most 100.']);
+  assert.deepEqual(expiryMistakes([domain, domain]), ['Date 2: it is the same as date 1. Once is enough.']);
 });
