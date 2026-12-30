@@ -8,7 +8,8 @@
   },
   "scripts": {
     "dev": "wrangler d1 execute status --local --file schema.sql && wrangler dev --test-scheduled",
-    "test": "tsc && node --no-warnings=ExperimentalWarning --test 'test/*.test.ts'"
+    "test": "tsc && node --no-warnings=ExperimentalWarning --test 'test/*.test.ts'",
+    "check-page": "npm ci --prefix check-page --no-audit --no-fund && npm --prefix check-page start"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261223.1",

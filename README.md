@@ -22,6 +22,10 @@ You need Node.js 26 or newer and a Cloudflare account with your domain in it. Fo
 4. Run `npm run dev` to see it on your computer. Open `http://localhost:8787/__scheduled` to run a check, and load the page again after a minute.
 5. [Put it online](docs/setup.md).
 
+## Check the look of the page
+
+`npm run check-page` opens the public page, `/checks` and the page for when the status can't be shown in Chromium, with made-up results, at 1280, 390 and 320 pixels. It fails when a page scrolls sideways, cuts off text, writes an error to the console or breaks a WCAG 2.2 A or AA rule that a program can test. The rules come from IBM's [accessibility-checker-engine](https://github.com/IBMa/equal-access) (Apache 2.0). Run `npm ci` first. The first run downloads Chromium. What it needs is in `check-page/`, so the page itself gets no new package.
+
 ## License
 
 MIT, see [LICENSE](LICENSE). The Inter font is under the SIL Open Font License, see [public/fonts/OFL.txt](public/fonts/OFL.txt). The Besfort name and logo are not included, see [TRADEMARKS.md](TRADEMARKS.md).
