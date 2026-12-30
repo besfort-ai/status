@@ -46,7 +46,7 @@ test('everything can be read without JavaScript', (context) => eachPage(context,
     const now = Math.floor(Date.now() / 1000);
     const history = await read(env.DB, now);
     const problems = await unread(page, 'body', [
-      await page.title().then((title) => title.split(' · ')[0]!),
+      await page.title().then((title) => title.split(' - ')[0]!),
       ...notes.map(({ text }) => text),
       ...history.outages.flatMap(({ service, started, ended }) => [
         services.find(({ id }) => id === service)!.name,

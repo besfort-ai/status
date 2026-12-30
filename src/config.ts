@@ -50,6 +50,8 @@ export const links = {
 /** The services on the page. Others can be checked without being shown, see docs/setup.md. */
 export const services: Service[] = [
   { id: 'website', name: 'Website', url: 'https://besfort.ai/', word: 'Besfort' },
+  { id: 'check', name: 'Config check', url: 'https://check.besfort.ai/', word: 'Besfort' },
+  { id: 'tokenmeter', name: 'TokenMeter', url: 'https://tokenmeter.besfort.ai/', word: 'TokenMeter' },
 ];
 
 /**
