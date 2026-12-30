@@ -27,3 +27,4 @@ jobs:
         run: scripts/wording.sh
       - run: npm ci
       - run: npm test
+      - run: npm run check-page

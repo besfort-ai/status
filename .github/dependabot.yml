@@ -33,7 +33,9 @@ updates:
   cooldown:
     default-days: 7
 - package-ecosystem: npm
-  directory: /
+  directories:
+  - /
+  - /check-page
   schedule:
     interval: weekly
     day: monday
