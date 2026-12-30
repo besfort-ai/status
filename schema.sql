@@ -15,13 +15,15 @@ CREATE TABLE IF NOT EXISTS days (
   checks INTEGER NOT NULL, good INTEGER NOT NULL, ms INTEGER NOT NULL,
   PRIMARY KEY (service, day)
 ) WITHOUT ROWID;
--- told_down and told_up are set once the alarm has gone out, so a failed one is sent again.
+-- told_down and told_up say who accepted the alarm and its end, so a failed one is sent again: 0 is nobody.
+-- Otherwise it is a sum of 1 for Telegram and 2 for the webhook, and of 4 for Telegram and 8 for the webhook
+-- when that one still has to accept it.
 CREATE TABLE IF NOT EXISTS outages (
   service TEXT NOT NULL, started INTEGER NOT NULL, ended INTEGER, reason TEXT NOT NULL,
   told_down INTEGER NOT NULL DEFAULT 0, told_up INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (service, started)
 ) WITHOUT ROWID;
--- What went to the phone, and whether Telegram accepted it.
+-- The messages that went out, and in accepted who accepted them, with the same numbers.
 CREATE TABLE IF NOT EXISTS messages (
   sent INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, accepted INTEGER NOT NULL,
   PRIMARY KEY (kind, text, sent)

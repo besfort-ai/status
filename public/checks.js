@@ -188,21 +188,24 @@
     showTest();
     tell('test', { state: 'sending' });
     let accepted;
+    let ways;
     let signedOut = false;
     try {
       const response = await fetch(event.target.action, {
         method: 'POST', headers: { accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT),
       });
       signedOut = response.type === 'opaqueredirect' || response.status === 401;
-      if (response.ok) ({ accepted } = await response.json());
+      if (response.ok) ({ accepted, ways } = await response.json());
     } catch {
       // No answer, so nobody knows whether the message went out.
     }
     sending = false;
-    answer = accepted ? 'Sent. Telegram accepted the message.'
+    const by = (wanted) => ways.filter((way) => way.accepted === wanted).map(({ name }) => name).join(' and ');
+    answer = ways ? [by(true) && `Accepted by ${by(true)}.`, by(false) && `Not accepted by ${by(false)}.`].filter(Boolean).join(' ')
+      : accepted ? 'Sent. Telegram accepted the message.'
       : accepted === false ? 'Not sent. Telegram didn’t accept the message.'
       : signedOut ? 'Not sent. Your sign-in has run out.'
-      : 'It isn’t clear whether the test went out. Look at your phone before you send another one.';
+      : 'It isn’t clear whether the test went out. Look whether it arrived before you send another one.';
     showTest();
     tell('test', { state: accepted ? 'sent' : 'failed' });
     load();
