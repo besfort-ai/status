@@ -183,6 +183,12 @@ You get one message 14 days before and one 3 days before, from 07:00 UTC, and `/
 
 **The date is not checked against anything.** After you renew, put the new one in, and the warning ends by itself. When something is renewed automatically, its date changes too. `npm test` finds a date that isn't a real day in this form, but it can't tell whether it is the right one. A day in the past is accepted and shows as "Ran out".
 
+## Which time is shown
+
+The public page, `/feed.xml`, `/status.json` and the messages use UTC, for every visitor. UTC has no summer time. A day also runs from midnight to midnight UTC: in the bars and the uptime, in the weekly summary on Monday, which goes out from 07:00, in the warnings about dates and when old results are deleted.
+
+Only `/checks` shows times in your own time zone, which Cloudflare tells from where you are, and it names that zone. When the clocks go back, a time there can come twice. How long something lasted is the time that really passed, also when the clocks change in between. From 48 hours on it is given in days.
+
 ## Tell visitors what is going on
 
 During an outage you can say in your own words what you know and when you will write again. Add a note at the top of `notes` in `src/config.ts`, with the time in UTC and the ids of the services it is about:
