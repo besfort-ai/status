@@ -10,9 +10,12 @@ want=''
 if grep -q '^[[:space:]]*"version_metadata"' wrangler.jsonc; then want="${VERSION_ID:-}"; fi
 want="${want:0:8}"
 
+# The title of the status page. The page for when the results can't be read comes with an error, so curl drops it.
+title='<title>[^<]* status: [^<]*</title>'
+
 for _ in $(seq 12); do
   html="$(curl -fsS -i "$address/" || true)"
-  if [[ "$html" == *" status</title>"* ]] &&
+  if [[ "$html" =~ $title ]] &&
     [[ -z "$want" || "${html,,}" == *$'\nx-version: '"$want"$'\r'* ]] &&
     curl -fsS "$address/style.css" | cmp -s - public/style.css; then
     echo "$address serves the status page."

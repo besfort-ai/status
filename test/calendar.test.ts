@@ -188,7 +188,7 @@ for (const { name, before, from, during, to, first, last } of work) {
 }
 
 /** The days of the bars, the oldest first. */
-const bars = (html: string) => [...html.matchAll(/<title>(.*?): .*?<\/title>/g)].map((bar) => bar[1]);
+const bars = (html: string) => [...html.matchAll(/<rect [^>]*><title>(.*?): .*?<\/title>/g)].map((bar) => bar[1]);
 
 for (const [year, time, days] of [
   ['a normal year', '2027-03-01T12:00Z', ['27 Feb', '28 Feb', '1 Mar']],

@@ -34,7 +34,7 @@ const footer = Object.entries(links).map(([text, url]) => `<a href="${escape(url
 
 /** The page for when the results can't be read. */
 export const unavailable = () => layout({
-  title: `Status unavailable - ${escape(name)} status`,
+  title: `${escape(name)} status: Status unavailable`,
   head: '  <meta name="robots" content="noindex">',
   tone: 'wait',
   heading: 'Status unavailable',
@@ -110,7 +110,7 @@ export function page(history: History, now: number): string {
   ].join('');
 
   return layout({
-    title: `${heading} - ${escape(name)} status`,
+    title: `${escape(name)} status: ${heading}`,
     head: `  <meta name="description" content="${escape(description)}">
   <link rel="canonical" href="${address}/">
   <link rel="alternate" type="application/atom+xml" title="${escape(name)} status" href="${address}/feed.xml">

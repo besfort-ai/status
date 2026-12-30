@@ -1340,11 +1340,11 @@ test('the dates stand on the page with all checks, and nowhere in public', async
   }
 });
 
-test('tab titles join their parts with a hyphen', async () => {
+test('tab titles name the site, then give the heading after a colon', async () => {
   await round(0);
   const title = (html: string) => /<title>(.*?)<\/title>/.exec(html)![1];
-  assert.equal(title(page(await read(env.DB, START), START)), `All systems operational - ${name} status`);
-  assert.equal(title(unavailable()), `Status unavailable - ${name} status`);
+  assert.equal(title(page(await read(env.DB, START), START)), `${name} status: All systems operational`);
+  assert.equal(title(unavailable()), `${name} status: Status unavailable`);
   // The heading there depends on the time of the visit.
-  assert.match(title(await (await visit('/checks', { jwt: await token() })).text())!, new RegExp(`^[^·]+ - ${name} checks$`));
+  assert.match(title(await (await visit('/checks', { jwt: await token() })).text())!, new RegExp(`^${name} checks: [^·]+$`));
 });

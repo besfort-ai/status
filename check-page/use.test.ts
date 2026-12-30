@@ -46,7 +46,7 @@ test('everything can be read without JavaScript', (context) => eachPage(context,
     const now = Math.floor(Date.now() / 1000);
     const history = await read(env.DB, now);
     const problems = await unread(page, 'body', [
-      await page.title().then((title) => title.split(' - ')[0]!),
+      await page.title().then((title) => title.split(' status: ')[1]!),
       ...notes.map(({ text }) => text),
       ...history.outages.flatMap(({ service, started, ended }) => [
         services.find(({ id }) => id === service)!.name,
@@ -274,7 +274,7 @@ test('forced colours keep what only a fill shows', (context) => eachPage(context
 
     // The dot of a service that works.
     const dots = await styles('.service .state.up', '::before');
-    if (await page.title().then((title) => title.startsWith('All systems operational'))) assert.equal(dots.length, services.length);
+    if (await page.title().then((title) => title.endsWith(': All systems operational'))) assert.equal(dots.length, services.length);
     for (const { fill } of dots) assert.notEqual(fill, behind, 'the dot can’t be seen');
 
     // The chosen theme, also after another choice.
