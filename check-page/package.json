@@ -4,7 +4,7 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "start": "playwright install --only-shell chromium && node --no-warnings=ExperimentalWarning --test faults.test.ts pages.test.ts"
+    "start": "playwright install --only-shell chromium && node --no-warnings=ExperimentalWarning --test faults.test.ts pages.test.ts use.test.ts"
   },
   "devDependencies": {
     "accessibility-checker-engine": "4.0.36",
