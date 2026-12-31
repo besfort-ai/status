@@ -70,7 +70,4 @@ export const notes: Note[] = [];
  * Certificates, domains, keys and other things that stop working on a known day. You get a message 14 days and
  * 3 days before. The day is what you enter here: nothing checks it against the certificate or the domain.
  */
-export const expiries: Expiry[] = [
-  { what: 'GitHub token A', on: '2027-03-30' },
-  { what: 'GitHub token B', on: '2027-03-30' },
-];
+export const expiries: Expiry[] = [];
