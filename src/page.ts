@@ -23,7 +23,7 @@ export const belongs = (note: Note, { service, started, ended }: Span) =>
   note.services.includes(service) && written(note) >= started && (ended === null || written(note) <= ended + DAY);
 
 function outageRow({ service, started, ended }: Outage, about: Note[]): string {
-  const when = ended === null ? `<span class="dur">since ${time(started)}</span>` : `${time(started)}, <span class="dur">for ${duration(ended - started)}</span>`;
+  const when = ended === null ? `since ${time(started)}` : `${time(started)}, for ${duration(ended - started)}`;
   return `<li><strong>${escape(namesOf([service]))}</strong> <span>${when}</span>${about.map(noteText).join('')}</li>`;
 }
 

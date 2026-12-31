@@ -178,9 +178,9 @@ test('uptime says since when it counts', async () => {
   await run(env, START - 10 * 86400, 0);
   answers[website.url] = good(website.word);
   await round(0);
-  assert.match(page(await read(env.DB, START), START), /Uptime since 31 Dec: <strong>50%/);
+  assert.match(page(await read(env.DB, START), START), /Uptime since 31 Dec: <strong>50\.00%/);
   const later = START + 79 * 86400;
-  assert.match(page(await read(env.DB, later), later), /Uptime in the last 90 days: <strong>50%/);
+  assert.match(page(await read(env.DB, later), later), /Uptime in the last 90 days: <strong>50\.00%/);
 });
 
 test('data older than 90 days is deleted', async () => {

@@ -35,7 +35,7 @@ for (const [where, render] of both) {
   });
 
   test(`${where}: one bad day with its date and uptime`, () => {
-    assert.deepEqual(list(render([slot(2), slot(1, 360), slot(0)])), { title: 'Days with failed checks', lines: ['9 Jan: 50%'] });
+    assert.deepEqual(list(render([slot(2), slot(1, 360), slot(0)])), { title: 'Days with failed checks', lines: ['9 Jan: 50.00%'] });
   });
 
   test(`${where}: many bad days, the newest first`, () => {
@@ -54,7 +54,7 @@ for (const [where, render] of both) {
 
   test(`${where}: the days before the start are not listed`, () => {
     assert.doesNotMatch(render([slot(1), slot(0)]), /<details/);
-    assert.deepEqual(list(render([slot(1, 360), slot(0)]))!.lines, ['9 Jan: 50%']);
+    assert.deepEqual(list(render([slot(1, 360), slot(0)]))!.lines, ['9 Jan: 50.00%']);
     assert.doesNotMatch(render([]), /<details/);
   });
 
@@ -65,8 +65,8 @@ for (const [where, render] of both) {
 
   test(`${where}: says which end of the bars is today, and keeps the titles`, () => {
     const html = render([slot(0, 360)]);
-    assert.match(html, /<\/svg>\s*<p class="ends"><span>90 days ago<\/span><span>Today<\/span><\/p>/);
-    assert.match(html, /<title>10 Jan: 50%<\/title>/);
+    assert.match(html, /<\/svg>\s*<p class="ends"><span>90 days ago<\/span><span class="legend">.*?No data<\/span><span>Today<\/span><\/p>/);
+    assert.match(html, /<title>10 Jan: 50\.00%<\/title>/);
   });
 
   test(`${where}: a service name with special characters`, () => {
@@ -74,7 +74,7 @@ for (const [where, render] of both) {
     const html = render([slot(0, 360)]);
     assert.match(html, /<h2>Tom&#39;s &#60;&#34;Shop&#34;&#62; &#38; \$&#38; more<\/h2>/);
     assert.doesNotMatch(html, /<"Shop">/);
-    assert.deepEqual(list(html)!.lines, ['10 Jan: 50%']);
+    assert.deepEqual(list(html)!.lines, ['10 Jan: 50.00%']);
   });
 }
 
