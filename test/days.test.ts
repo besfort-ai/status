@@ -49,7 +49,7 @@ for (const [where, render] of both) {
   test(`${where}: a day without data is named as such`, () => {
     assert.deepEqual(list(render([slot(3), slot(1), slot(0)])), { title: 'Days without data', lines: ['8 Jan: no data'] });
     assert.deepEqual(list(render([slot(3, 0), slot(1), slot(0)])),
-      { title: 'Days with failed checks or without data', lines: ['8 Jan: no data', '7 Jan: 0%'] });
+      { title: 'Days with failed checks or without data', lines: ['8 Jan: no data', '7 Jan: 0.00%'] });
   });
 
   test(`${where}: the days before the start are not listed`, () => {
