@@ -28,7 +28,7 @@ Do you have an older copy? [Bring it up to date](docs/setup.md#bring-your-copy-u
 
 ## Check the look of the page
 
-`npm run check-page` opens the public page, `/checks` and the page for when the status can't be shown in Chromium, with made-up results, at 1280, 390 and 320 pixels, on a light and on a dark system. It fails when a page scrolls sideways, cuts off text, writes an error to the console or breaks a WCAG 2.2 A or AA rule that a program can test. It also tries the public page as some visitors use it: without JavaScript, with the keyboard alone, at 200% zoom, with text twice as large, with reduced motion and with forced colours. It chooses each theme with the switch, also from another tab and when the browser stores nothing, and checks that a print is always light. And it fails when the page, `/feed.xml` or `/status.json` sets a cookie, stores something in the browser without a choice of theme or asks another host for anything. The rules come from IBM's [accessibility-checker-engine](https://github.com/IBMa/equal-access) (Apache 2.0). Run `npm ci` first. The first run downloads Chromium. What it needs is in `check-page/`, so the page itself gets no new package.
+`npm run check-page` checks the public page, `/checks`, and the unavailable page in Chromium across desktop and mobile viewports in light and dark mode. It verifies layout, console cleanliness, WCAG 2.2 A/AA rules via IBM's [accessibility-checker-engine](https://github.com/IBMa/equal-access) (Apache 2.0), keyboard navigation, zoom, reduced motion, forced colors, theme switching, and that no cookies, unexpected storage, or third-party requests occur. Run `npm ci` first; the first run downloads Chromium.
 
 ## License
 

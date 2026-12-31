@@ -91,7 +91,7 @@ ${head}
   <main>
     ${main}
   </main>
-  <footer>${footer}${themeSwitch}</footer>
+  <footer>${footer}${themeSwitch}<p class="note">© 2026 Besfort · <a href="https://besfort.ai/terms">Terms</a> · All product names and trademarks belong to their owners. Besfort is independent and not affiliated with, endorsed by or sponsored by any company mentioned here.</p></footer>
 </body>
 </html>`;
 }
