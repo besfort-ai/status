@@ -75,12 +75,12 @@ async function same(): Promise<Status> {
     /<span class="state \w+">(.*?)<\/span>/.exec(row!)![1],
     /class="facts">.*<strong>(.*?)%<\/strong>/.exec(row!)?.[1] ?? null,
   ]);
-  assert.deepEqual(data.services.map(({ name, status, uptime90Days }) => [name, LABELS[status], uptime90Days === null ? null : String(uptime90Days)]), rows);
+  assert.deepEqual(data.services.map(({ name, status, uptime90Days }) => [name, LABELS[status], uptime90Days === null ? null : uptime90Days.toFixed(2)]), rows);
   const name = (id: string) => data.services.find((service) => service.id === id)!.name;
   const past = html.split('Outages in the last 90 days</h2>')[1]!;
   assert.deepEqual(
     data.outages.map(({ service, started }) => `${name(service)} since ${time(seconds(started))}`),
-    [...past.matchAll(/<strong>(.*?)<\/strong> <span>(since .*?)<\/span>/g)].map(([, who, when]) => `${unescape(who!)} ${when}`),
+    [...past.matchAll(/<strong>(.*?)<\/strong> <span>(?:<span class="dur">)?(since .*?)(?:<\/span>)?<\/span>/g)].map(([, who, when]) => `${unescape(who!)} ${when}`),
   );
   const planned = /Planned maintenance<\/h2>(.*?)<\/section>/s.exec(html)?.[1] ?? '';
   assert.deepEqual(

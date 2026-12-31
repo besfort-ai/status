@@ -1,7 +1,7 @@
 import { logo } from './logo.ts';
 import { DAY, KEEP_DAYS, type Last, type Slot } from './store.ts';
 import { themeScript, themeSwitch } from './theme.ts';
-import { day, percent } from './words.ts';
+import { day, uptimePercent } from './words.ts';
 
 /** Without a check for this long the pages say so instead of showing old news as current. */
 export const STALE = 10 * 60;
@@ -16,7 +16,7 @@ export const escape = (text: string) =>
 
 export const sum = (slots: Slot[], key: 'checks' | 'good' | 'ms') => slots.reduce((total, slot) => total + slot[key], 0);
 
-export const uptime = (slots: Slot[]) => percent(sum(slots, 'good'), sum(slots, 'checks'));
+export const uptime = (slots: Slot[]) => uptimePercent(sum(slots, 'good'), sum(slots, 'checks'));
 
 /** The days of the last `count` days, today included. */
 export const recent = (days: Slot[], count: number, now: number) =>
@@ -50,7 +50,7 @@ export function bars(slots: Slot[], now: number): string {
   const days = Array.from({ length: KEEP_DAYS }, (_, index) => {
     const at = today - (KEEP_DAYS - 1 - index) * DAY;
     const slot = slots.find((candidate) => candidate.at === at);
-    const text = slot ? `${day(at)}: ${percent(slot.good, slot.checks)}` : `${day(at)}: no data`;
+    const text = slot ? `${day(at)}: ${uptimePercent(slot.good, slot.checks)}` : `${day(at)}: no data`;
     return { at, slot, text };
   });
   const rects = days.map(({ slot, text }, index) => {
@@ -58,13 +58,13 @@ export function bars(slots: Slot[], now: number): string {
     return `<rect class="${kind}" x="${index * 5}" width="4" height="30" rx="1.5"><title>${text}</title></rect>`;
   }).join('');
   return `<svg class="bars" viewBox="0 0 449 30" preserveAspectRatio="none" role="img" aria-label="Uptime of the last 90 days: ${uptime(slots)}">${rects}</svg>
-        <p class="ends"><span>90 days ago</span><span>Today</span></p>
+        <p class="ends"><span>90 days ago</span><span class="legend"><span class="swatch none" aria-hidden="true"></span>No data</span><span>Today</span></p>
         ${badDays(days, now)}`;
 }
 
 /** Everything around the content that both pages share. */
-export function layout({ title, head, tone, heading, intro, main, footer }: {
-  title: string; head: string; tone: Tone; heading: string; intro: string; main: string; footer: string;
+export function layout({ title, head, tone, heading, intro, note, main, footer }: {
+  title: string; head: string; tone: Tone; heading: string; intro: string; note?: string; main: string; footer: string;
 }): string {
   return `<!doctype html>
 <html lang="en">
@@ -84,9 +84,9 @@ ${head}
 </head>
 <body>
   <header class="intro ${tone}">
-    ${logo}
+    <div class="brand">${logo}<span class="wordmark">Besfort Status</span></div>
     <h1>${heading}</h1>
-    <p>${intro}</p>
+    <p>${intro}</p>${note ? `\n    <p class="recovered">${note}</p>` : ''}
   </header>
   <main>
     ${main}

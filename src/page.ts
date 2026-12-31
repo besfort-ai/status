@@ -109,6 +109,13 @@ export function page(history: History, now: number): string {
     notices.length ? section('Notice', notices.map((note) => `<li><strong>${escape(namesOf(note.services))}</strong>${noteText(note)}</li>`)) : '',
   ].join('');
 
+  const todayStart = now - (now % DAY);
+  const recoveredToday = title === 'All systems operational'
+    ? outages.find((o) => o.ended !== null && o.ended >= todayStart)
+    : undefined;
+  const introText = checked ? `Last check: ${time(checked)}` : 'The first check has not run yet.';
+  const recoveredNote = recoveredToday ? `Recovered · ${duration(recoveredToday.ended! - recoveredToday.started)} outage earlier today` : '';
+
   return layout({
     title: `${escape(name)} status: ${heading}`,
     head: `  <meta name="description" content="${escape(description)}">
@@ -126,7 +133,8 @@ export function page(history: History, now: number): string {
   <meta name="twitter:card" content="summary_large_image">`,
     tone,
     heading,
-    intro: checked ? `Last check: ${time(checked)}` : 'The first check has not run yet.',
+    intro: introText,
+    note: recoveredNote,
     main: `${top}${planned}
     <ul class="services" role="list">${items.join('')}</ul>
     ${section('Outages in the last 90 days', outages.map((outage) => outageRow(outage, outage.ended === null ? [] : about(outage))))}`,
