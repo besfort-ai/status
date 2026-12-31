@@ -41,3 +41,8 @@ export function percent(good: number, checks: number): string {
   if (!checks) return '–';
   return `${rounded(good, checks)}%`;
 }
+
+export function uptimePercent(good: number, checks: number): string {
+  if (!checks) return '–';
+  return `${rounded(good, checks).toFixed(2)}%`;
+}

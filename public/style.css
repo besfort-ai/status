@@ -63,14 +63,17 @@ body {
 }
 
 /* The panel takes the colour of the overall state. */
-.intro { padding: 24px; border-radius: 20px; background: var(--lime); color: var(--on-fill); }
+.intro { padding: 20px 24px; border-radius: 20px; background: var(--lime); color: var(--on-fill); }
 .intro.wait { background: var(--amber); }
 .intro.bad { background: var(--red); color: #fff; }
 .intro.old { background: var(--track); color: var(--ink); }
 .intro a { color: inherit; font-weight: 600; text-underline-offset: 4px; }
-.logo { display: block; width: 48px; margin-bottom: 40px; overflow: visible; }
-h1 { font: 600 clamp(2.25rem, 9vw, 4.75rem) / 1.02 var(--display); letter-spacing: -.04em; text-wrap: balance; }
-.intro p { margin-top: 14px; font-size: 1.125rem; }
+.brand { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+.logo { display: block; width: 38px; overflow: visible; flex-shrink: 0; }
+.wordmark { font: 600 1.125rem/1.1 var(--display); letter-spacing: -.02em; }
+h1 { font: 600 clamp(2rem, 7vw, 3.75rem) / 1.04 var(--display); letter-spacing: -.04em; text-wrap: balance; }
+.intro p { margin-top: 10px; font-size: 1rem; }
+.intro p.recovered { margin-top: 8px; display: inline-flex; padding: 3px 10px; border-radius: 999px; background: rgba(10,10,10,.1); font-size: 0.875rem; font-weight: 500; }
 
 main { padding: 8px 12px 0; }
 h2 { font: 600 1.3125rem/1.2 var(--display); letter-spacing: -.03em; }
@@ -98,7 +101,11 @@ h1, .service h2, .notes strong { overflow-wrap: anywhere; }
 .grey { fill: #8b8b83; }
 
 /* Below the bars: which end is today, and the days that weren't perfect. */
-.ends { display: flex; justify-content: space-between; margin: -12px 0 12px; color: var(--mute); font-size: 0.875rem; }
+.ends { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: -12px 0 12px; color: var(--mute); font-size: 0.875rem; }
+.legend { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8125rem; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
+.swatch.none { background: var(--track); border: 1px solid var(--line); }
+.dur { white-space: nowrap; }
 details { margin-bottom: 8px; color: var(--mute); font-variant-numeric: tabular-nums; }
 summary { padding-block: 8px; font-size: 0.9375rem; font-weight: 600; cursor: pointer; }
 

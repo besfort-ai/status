@@ -83,7 +83,7 @@ test('says nothing while all is operational', async () => {
   assert.deepEqual(sent, []);
   const html = page(await read(env.DB, START + 150), START + 150);
   assert.match(html, /<h1>All systems operational<\/h1>/);
-  assert.match(html, /100%/);
+  assert.match(html, /100\.00%/);
 });
 
 test('one lost request is not an outage', async () => {
