@@ -127,7 +127,7 @@ section { padding: 28px 0; }
 section + .services { border-top: 1px solid var(--line); }
 .notes li { margin-top: 16px; }
 .notes span:not(.state), .notes p, .quiet { color: var(--mute); }
-.notes li > span:not(.state) { white-space: nowrap; }
+@media (min-width: 390px) { .notes li > span:not(.state) { white-space: nowrap; } }
 .notes p { white-space: pre-line; overflow-wrap: anywhere; }
 .notes p:has(time) { margin-top: 8px; }
 .notes time { color: var(--ink); font-weight: 600; }
