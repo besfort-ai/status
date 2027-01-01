@@ -63,8 +63,10 @@ export function bars(slots: Slot[], now: number): string {
 }
 
 /** Everything around the content that both pages share. */
-export function layout({ title, head, tone, heading, intro, note, main, footer }: {
+export function layout({ title, head, tone, heading, intro, note, main, footer, kind }: {
   title: string; head: string; tone: Tone; heading: string; intro: string; note?: string; main: string; footer: string;
+  /** A class for the body, for a page with a layout of its own. */
+  kind?: string;
 }): string {
   return `<!doctype html>
 <html lang="en">
@@ -82,7 +84,7 @@ ${head}
   <link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
 </head>
-<body>
+<body${kind ? ` class="${kind}"` : ''}>
   <header class="intro ${tone}">
     <div class="brand">${logo}<span class="wordmark">Besfort Status</span></div>
     <h1>${heading}</h1>

@@ -1,4 +1,4 @@
-import { numbersRow, saveNumbers } from './store.ts';
+import { sentRow, saveNumbers } from './store.ts';
 
 export interface NumbersEnv {
   /** The key a program of yours needs to send numbers or telemetry. Without it nobody can send any. */
@@ -84,10 +84,13 @@ export async function receive(request: Request, db: D1Database): Promise<Respons
   return new Response(null, { status: 204 });
 }
 
-/** The newest list, or undefined when there is none or it can't be read. */
+/** The newest list, or undefined when there is none. Fails when it can't be read. */
 export async function readNumbers(db: D1Database): Promise<Numbers | undefined> {
-  const row = parse(await numbersRow(db).catch(() => undefined) ?? '') as Partial<Numbers> | null | undefined;
-  return isTime(row?.received) && isList(row.items) ? { received: row.received, items: row.items } : undefined;
+  const body = await sentRow(db, 'numbers');
+  if (body === undefined) return undefined;
+  const row = parse(body) as Partial<Numbers> | null | undefined;
+  if (!isTime(row?.received) || !isList(row.items)) throw new Error('The stored numbers are not valid');
+  return { received: row.received, items: row.items };
 }
 
 /** The share in percent, without the tiny error that makes 0.29 * 100 a little less than 29. */

@@ -113,6 +113,8 @@ export interface Untold {
   open: string[];
 }
 
+const isBeforeExtras = (error: unknown) => String(error).includes('no such table: extras');
+
 /** Stands in told_down for the rows that only say which alarms about telemetry are open. No real state is below 0. */
 const OPEN = -1;
 
@@ -132,7 +134,7 @@ export async function untold(db: D1Database, now: number): Promise<Untold> {
     db.prepare(`${sql} ORDER BY started`).bind(UNREAD, now - HOUR, HOUR, MISSING).all<Outage>();
   const { results } = await ask(`${news} ${telemetry}`).catch((error: unknown) => {
     // A database from before the table extras has no telemetry, and its news must still go out.
-    if (!String(error).includes('no such table: extras')) throw error;
+    if (!isBeforeExtras(error)) throw error;
     return ask(news);
   });
   return {
@@ -196,19 +198,22 @@ export async function hasExtra(db: D1Database): Promise<boolean> {
   return results.length > 0;
 }
 
-/** The numbers you sent, as they were stored, or undefined without any. */
-export async function numbersRow(db: D1Database): Promise<string | undefined> {
-  const { results } = await db.prepare("SELECT body FROM extras WHERE name = 'numbers'").all<{ body: string }>();
-  return results[0]?.body;
+/** What a program of yours can send. */
+export type Source = 'numbers' | 'telemetry';
+
+/** The numbers or the telemetry you sent, as they were stored, or undefined when nothing was. */
+export async function sentRow(db: D1Database, name: Source): Promise<string | undefined> {
+  try {
+    const { results } = await db.prepare('SELECT body FROM extras WHERE name = ?').bind(name).all<{ body: string }>();
+    return results[0]?.body;
+  } catch (error) {
+    if (!isBeforeExtras(error)) throw error;
+    return undefined;
+  }
 }
 
 export async function saveNumbers(db: D1Database, body: string): Promise<void> {
   await db.prepare("INSERT INTO extras (name, body) VALUES ('numbers', ?) ON CONFLICT (name) DO UPDATE SET body = excluded.body").bind(body).run();
-}
-
-export async function telemetryRow(db: D1Database): Promise<string | undefined> {
-  const { results } = await db.prepare("SELECT body FROM extras WHERE name = 'telemetry'").all<{ body: string }>();
-  return results[0]?.body;
 }
 
 export async function saveTelemetry(db: D1Database, body: string): Promise<void> {

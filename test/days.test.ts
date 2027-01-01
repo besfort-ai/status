@@ -30,8 +30,11 @@ function list(html: string) {
 }
 
 for (const [where, render] of both) {
+  // The page with all checks also has a list that opens for the numbers of each service.
+  const anyList = where === 'the public page' ? /<details/ : /<summary>Days /;
+
   test(`${where}: no list without a bad day`, () => {
-    assert.doesNotMatch(render([slot(2), slot(1), slot(0)]), /<details/);
+    assert.doesNotMatch(render([slot(2), slot(1), slot(0)]), anyList);
   });
 
   test(`${where}: one bad day with its date and uptime`, () => {
@@ -53,13 +56,13 @@ for (const [where, render] of both) {
   });
 
   test(`${where}: the days before the start are not listed`, () => {
-    assert.doesNotMatch(render([slot(1), slot(0)]), /<details/);
+    assert.doesNotMatch(render([slot(1), slot(0)]), anyList);
     assert.deepEqual(list(render([slot(1, 360), slot(0)]))!.lines, ['9 Jan: 50.00%']);
-    assert.doesNotMatch(render([]), /<details/);
+    assert.doesNotMatch(render([]), anyList);
   });
 
   test(`${where}: today is not missing before its first check is due`, () => {
-    assert.doesNotMatch(render([slot(1)], TODAY + 60), /<details/);
+    assert.doesNotMatch(render([slot(1)], TODAY + 60), anyList);
     assert.deepEqual(list(render([slot(1)]))!.lines, ['10 Jan: no data']);
   });
 

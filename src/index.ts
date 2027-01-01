@@ -11,7 +11,7 @@ import { plannedAt } from './planned.ts';
 import { results } from './results.ts';
 import { status, unknownStatus } from './status.ts';
 import { alarmChanges, isTelemetry, readTelemetry, receiveTelemetry } from './telemetry.ts';
-import { cleanUp, DAY, endAtMaintenance, extra, hasExtra, HOUR, inTime, mark, markTold, messages, note, read, save, statesSince, untold, writeAlerts, type Outage } from './store.ts';
+import { cleanUp, DAY, endAtMaintenance, extra, hasExtra, HOUR, inTime, mark, markTold, messages, note, read, save, statesSince, untold, writeAlerts, type Outage, type Source } from './store.ts';
 import { themeHash } from './theme.ts';
 import { alarms, isUsage, UNREAD, usage, type UsageEnv } from './usage.ts';
 import { outcome, told, waits, waysOf, type Note, type Way, type WaysEnv } from './ways.ts';
@@ -320,10 +320,16 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
   }
 
   const { all, broken } = watched(env);
+  // The page is there without what you sent, and says so.
+  const unread: Source[] = [];
+  const optional = <T>(what: Source, reading: Promise<T>) => inTime(reading, VISIT).catch(() => {
+    unread.push(what);
+    return undefined;
+  });
   const [history, sent, items, script, numbers, telemetry] = await Promise.all([
     inTime(read(env.DB, now), VISIT), inTime(messages(env.DB, 10), VISIT), env.USAGE_TOKEN ? usage(env, now) : undefined,
-    inTime(hasExtra(env.DB), VISIT).catch(() => false), inTime(readNumbers(env.DB), VISIT).catch(() => undefined),
-    inTime(readTelemetry(env.DB), VISIT).catch(() => undefined),
+    inTime(hasExtra(env.DB), VISIT).catch(() => false), optional('numbers', readNumbers(env.DB)),
+    optional('telemetry', readTelemetry(env.DB)),
   ]);
   const found = {
     history, messages: sent, ways: waysOf(env), usage: env.USAGE_TOKEN ? { items } : undefined, numbers, telemetry, services: all, broken, now, expiries,
@@ -335,7 +341,7 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
   }
   const zone = (request.cf?.timezone as string | undefined) ?? 'UTC';
   return new Response(checksPage({
-    ...found, all: url.searchParams.get('messages') === 'all', zone, version: env.VERSION?.id ?? '', ...(script && { data: results(found) }),
+    ...found, unread, all: url.searchParams.get('messages') === 'all', zone, version: env.VERSION?.id ?? '', ...(script && { data: results(found) }),
   }), { headers: PRIVATE });
 }
 

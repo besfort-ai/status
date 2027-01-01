@@ -266,6 +266,8 @@ A program should also treat no answer as `unknown`.
 
 `/checks` shows every service with its response times, the reason for each outage and the messages that went out. It also shows when the checks have stopped, and has a button that sends a test message. Until you set up the sign-in, it answers "Not found":
 
+At the top it sums up the services, the fullest 5-hour and weekly window of your agents, the worker pool, the queue and CI. Below that are five views: **Overview** says only what needs a look, **Health & Infra** has the services and the free amounts, **AI Quotas** your agents and numbers, **Queue & CI** the queue and the runners, and **Alerts & History** the messages and outages. The left and right arrow keys move between them, and the address says which one is open. Without scripts all of them stand below each other. What comes from [telemetry](#send-telemetry-about-your-agents) is grey when nothing arrived for 30 minutes.
+
 1. Turn on Cloudflare Zero Trust and add the service you sign in with, for example Microsoft Entra ID or Google.
 2. Add a self-hosted Access application for `status.example.com/checks`, with one rule that allows only your email address.
 3. Set three secrets with `npx wrangler secret put`:
@@ -343,7 +345,7 @@ The answer is 204, or 400 for a payload with a mistake, which changes nothing. I
 | Field | Value |
 | --- | --- |
 | `agents` | Up to 16, each with its own `id` of 1 to 40 characters, a `state` of `busy`, `idle`, `down` or `limited`, maybe `idleSince`, and `windows`. |
-| `windows` | At most one of each `kind`, `5h` and `7d`, with `used` from 0 to 1, and maybe `resets` and a number `pace`. |
+| `windows` | At most one of each `kind`, `5h` and `7d`, with `used` from 0 to 1, and maybe `resets` and a number `pace`, which the page shows as you send it. |
 | `health` | Up to 32, each with its own `id`, a `group` of `infra`, `pool`, `sync` or `runner`, a `name` of 1 to 40 characters, a `state` of `ok`, `warn` or `down`, and maybe `detail` of 1 to 80 characters and `ageSec`. |
 | `queue` | Optional. The counts `ready`, `inProgress`, `inReview`, `blocked` and `open`, and maybe `failureRate24h` from 0 to 1. |
 | `ci` | Optional. Any of `minutesUsed`, `minutesLimit`, `resetsAt`, `runnersOnline`, `runnersBusy` and `queuedJobs`. |

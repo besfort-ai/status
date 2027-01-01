@@ -2,13 +2,15 @@ import { name as owner, type Expiry, type Service } from './config.ts';
 import { daysLeft, isExpiry } from './expiry.ts';
 import { bars, escape, layout, pill, recent, STALE, stateOf, sum, uptime, type State, type Tone } from './layout.ts';
 import { inPercent, OLD, type Item, type Numbers } from './numbers.ts';
-import type { History, Kind, Message, Outage, Slot } from './store.ts';
-import { isTelemetry } from './telemetry.ts';
+import type { History, Kind, Message, Outage, Slot, Source } from './store.ts';
+import { isTelemetry, type Telemetry } from './telemetry.ts';
+import { consoleParts, meter } from './console.ts';
 import { amount, isUsage, percentUsed, share, type Usage } from './usage.ts';
 import { waits, WAYS, waysOf, type Way } from './ways.ts';
 import { clockIn, duration, fullDay, timeIn } from './words.ts';
 
 const KINDS: Record<Kind, string> = { alarm: 'Alarm', week: 'Weekly summary', test: 'Test' };
+const TABS = [['overview', 'Overview'], ['health', 'Health & Infra'], ['quotas', 'AI Quotas'], ['queue', 'Queue & CI'], ['alerts', 'Alerts & History']] as const;
 
 /** This many messages are visible before "Show more". */
 const SHOWN = 3;
@@ -19,7 +21,7 @@ const response = (slots: Slot[]) => {
 };
 
 /** The page behind the sign-in: every check with its technical details, and the messages that went out. */
-export function checksPage({ history, messages, ways = waysOf({}), all, usage, numbers, expiries = [], services, shown, working, broken, now, zone, version, data }: {
+export function checksPage({ history, messages, ways = waysOf({}), all, usage, numbers, telemetry, unread = [], expiries = [], services, shown, working, broken, now, zone, version, data }: {
   history: History;
   messages: Message[];
   /** The ways for messages that are set. Only Telegram when left out. */
@@ -30,6 +32,10 @@ export function checksPage({ history, messages, ways = waysOf({}), all, usage, n
   usage?: { items: Usage[] | undefined } | undefined;
   /** The list you sent. Left out when there is none. */
   numbers?: Numbers | undefined;
+  /** What was last sent about agents, their health, the queue and CI. */
+  telemetry?: Telemetry | undefined;
+  /** Which of these two can't be read. They are left out then. */
+  unread?: Source[];
   /** The dates you entered. */
   expiries?: Expiry[];
   services: Service[];
@@ -58,16 +64,16 @@ export function checksPage({ history, messages, ways = waysOf({}), all, usage, n
     const cells = (value: (slots: Slot[]) => string) => spans.map((slots) => `<td>${value(slots)}</td>`).join('');
     const facts = !last ? 'Not checked yet'
       : `${last.up ? `Answered in ${last.ms} ms` : escape(last.reason)}, checked ${time(last.checked)}`;
-    return { name, state, html: `<li class="service">
+    return { name, state, ms: last?.up ? last.ms : undefined, why: last && !last.up ? last.reason : '', html: `<li class="service">
         <div class="head"><h2>${escape(name)}</h2>${pill(state)}</div>
         <p class="facts">${facts}</p>
         <p class="facts"><a href="${escape(url)}">${escape(url.replace(/^https:\/\/|\/$/g, ''))}</a> · ${shown.includes(id) ? 'On the public page' : 'Only on this page'}</p>
-        ${bars(days, now)}
-        <table>
-          <tr><td></td><th scope="col">24 hours</th><th scope="col">7 days</th><th scope="col">30 days</th><th scope="col">90 days</th></tr>
+        <details><summary>Uptime and response times</summary><div class="table-scroll"><table>
+          <tr><td></td><th scope="col">24h</th><th scope="col">7d</th><th scope="col">30d</th><th scope="col">90d</th></tr>
           <tr><th scope="row">Uptime</th>${cells(uptime)}</tr>
           <tr><th scope="row">Response</th>${cells(response)}</tr>
-        </table>
+        </table></div></details>
+        ${bars(days, now)}
       </li>` };
   });
 
@@ -111,7 +117,7 @@ export function checksPage({ history, messages, ways = waysOf({}), all, usage, n
   const amounts = usage && `<section>
       <h2>Free amounts at Cloudflare</h2>
       ${!usage.items ? '<p class="quiet">Can’t be read right now. You get a message once this has lasted an hour.</p>' : `<p class="quiet">You get a message at 50% and at 80%.</p>
-      <ul class="amounts" role="list">${usage.items.map((item) => `<li class="head"><span>${item.name}<br><strong>${amount(item)}</strong></span><span class="state ${share(item) >= 80 ? 'down' : share(item) >= 50 ? 'work' : 'up'}">${escape(percentUsed(item))}</span></li>`).join('')}</ul>`}
+      <ul class="amounts cards" role="list">${usage.items.map((item) => `<li class="head"><span>${item.name}<br><strong>${amount(item)}</strong></span><span class="state ${share(item) >= 80 ? 'down' : share(item) >= 50 ? 'work' : 'up'}">${escape(percentUsed(item))}</span>${meter(share(item))}</li>`).join('')}</ul>`}
     </section>`;
 
   const date = ({ what, on }: Expiry) => {
@@ -127,6 +133,7 @@ export function checksPage({ history, messages, ways = waysOf({}), all, usage, n
       <ul class="amounts" role="list">${[...expiries].sort((a, b) => a.on.localeCompare(b.on)).map(date).join('')}</ul>
     </section>` : '';
 
+  const quiet = (title: string, text: string) => `<section><h2>${title}</h2><p class="quiet">${text}</p></section>`;
   const old = !!numbers && numbers.received < now - OLD;
   const number = (item: Item) => {
     const percent = inPercent(item);
@@ -140,8 +147,21 @@ export function checksPage({ history, messages, ways = waysOf({}), all, usage, n
       ${old ? `<p class="quiet">Last update ${clockIn(zone, now)(numbers.received)}</p>` : ''}
       <ul class="amounts" role="list">${numbers.items.map(number).join('')}</ul>
     </section>` : '';
+  /** What a view says without telemetry. */
+  const empty = (text: string) => (unread.includes('telemetry') ? 'The telemetry can’t be read right now.' : text);
+
+  const parts = consoleParts({
+    telemetry, unread, now, zone,
+    services: rows.map(({ name, state, ms, why }) => ({ name, state, ms, why })),
+    expiries,
+    usage,
+    numbers,
+    alert: messages.find(({ kind }) => kind === 'alarm'),
+  });
+  const health = parts.health;
 
   return layout({
+    kind: 'checks',
     title: `${owner} checks: ${heading}`,
     // public/checks.js keeps an open page up to date. Without scripts the page loads again every minute. That needs
     // the address without #messages, because with it a browser only scrolls there and loads nothing.
@@ -152,20 +172,29 @@ export function checksPage({ history, messages, ways = waysOf({}), all, usage, n
   <script type="application/json" id="results">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>` : ''}`,
     tone,
     heading,
-    intro: `${checked ? `Last check: ${time(checked)}, ${ago(checked)}` : 'The first check runs within a few minutes.'}<br>Page from <span class="from">${time(now)}</span>, ${escape(zone)} time`,
+    intro: `${checked ? `Last check ${ago(checked)}` : 'The first check runs within a few minutes.'}<br>Page from <span class="from">${time(now)}</span>, ${escape(zone)} time`,
     main: `${broken ? '<section><h2>The list of further checks is not valid</h2><p class="quiet">MORE_SERVICES has to be a JSON list, and each entry needs its own <code>id</code>, a <code>name</code> and a <code>url</code>. Until then only the services on the public page are checked.</p></section>' : ''}
-    <ul class="services" role="list">${rows.map(({ html }) => html).join('')}</ul>
-    ${dates}
-    <section class="messages" id="messages">
-      <div class="head"><h2>${onlyTelegram ? 'Messages to your phone' : 'Messages'}</h2><form method="post" action="/checks/test"><button>Send a test</button></form></div>
-      <p class="quiet">Accepted means that ${onlyTelegram ? 'Telegram took the message' : 'Telegram took the message, or that your webhook answered without an error'}. A summary comes every Monday. If none came, send a test.</p>
-      <p id="test" role="status"></p>
-      ${messages.length ? `<ul class="notes" role="list">${messages.slice(0, all ? undefined : SHOWN).map(message).join('')}</ul>` : ''}
-      ${more}
-    </section>
-    ${amounts ?? ''}
-    ${yours}
-    <section><h2>Outages in the last 90 days</h2>${outages.length ? `<ul class="notes" role="list">${outages.map(outage).join('')}</ul>` : '<p class="quiet">None.</p>'}</section>`,
+    ${parts.strip}
+    <div class="tabs">${TABS.map(([id, label]) => `<a href="#tab-${id}" id="link-${id}">${label}</a>`).join('')}</div>
+    <div class="panel" id="tab-overview">${parts.overview}</div>
+    <div class="panel" id="tab-health">
+      <section><h2>Live endpoints</h2><ul class="services" role="list">${rows.map(({ html }) => html).join('')}</ul></section>
+      ${amounts ?? ''}
+      ${health}
+      ${dates}
+    </div>
+    <div class="panel" id="tab-quotas">${parts.quotas || (yours && !unread.includes('telemetry') ? '' : quiet('AI quotas', empty('Nothing was sent about agents yet.')))}${yours}</div>
+    <div class="panel" id="tab-queue">${parts.queue || quiet('Queue and CI', empty('Nothing was sent about a queue or CI yet.'))}</div>
+    <div class="panel" id="tab-alerts">
+      <section class="messages" id="messages">
+        <div class="head"><h2>${onlyTelegram ? 'Messages to your phone' : 'Messages'}</h2><form method="post" action="/checks/test"><button>Send a test</button></form></div>
+        <p class="quiet">Accepted means that ${onlyTelegram ? 'Telegram took the message' : 'Telegram took the message, or that your webhook answered without an error'}. A summary comes every Monday. If none came, send a test.</p>
+        <p id="test" role="status"></p>
+        ${messages.length ? `<ul class="notes" role="list">${messages.slice(0, all ? undefined : SHOWN).map(message).join('')}</ul>` : ''}
+        ${more}
+      </section>
+      <section><h2>Outages in the last 90 days</h2>${outages.length ? `<ul class="notes" role="list">${outages.map(outage).join('')}</ul>` : '<p class="quiet">None.</p>'}</section>
+    </div>`,
     footer: '<a href="/">Public page</a>',
   });
 }
