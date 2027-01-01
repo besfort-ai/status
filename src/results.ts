@@ -3,6 +3,7 @@ import { daysLeft, isExpiry } from './expiry.ts';
 import { recent, STALE, stateOf, sum, type State } from './layout.ts';
 import type { Numbers } from './numbers.ts';
 import type { History, Message, Slot } from './store.ts';
+import { isTelemetry, telemetryData, type Telemetry } from './telemetry.ts';
 import { isUsage, type Usage } from './usage.ts';
 import { WAYS } from './ways.ts';
 import { rounded } from './words.ts';
@@ -20,11 +21,12 @@ const span = (slots: Slot[]) => ({
 });
 
 /** What the page with all checks shows, as data for another program. Times are UTC. */
-export function results({ history, messages, usage, numbers, expiries = [], services, shown, working, broken, now }: {
+export function results({ history, messages, usage, numbers, telemetry, expiries = [], services, shown, working, broken, now }: {
   history: History;
   messages: Message[];
   usage?: { items: Usage[] | undefined } | undefined;
   numbers?: Numbers | undefined;
+  telemetry?: Telemetry | undefined;
   expiries?: Expiry[];
   services: Service[];
   shown: string[];
@@ -56,7 +58,7 @@ export function results({ history, messages, usage, numbers, expiries = [], serv
         days: days.map((slot) => ({ day: day(slot.at), ...span([slot]) })),
       };
     }),
-    outages: history.outages.filter((item) => !isUsage(item) && !isExpiry(item)).map(({ service, started, ended, reason, told_down, told_up }) => ({
+    outages: history.outages.filter((item) => !isUsage(item) && !isExpiry(item) && !isTelemetry(item)).map(({ service, started, ended, reason, told_down, told_up }) => ({
       service,
       name: services.find(({ id }) => id === service)?.name ?? service,
       started: iso(started),
@@ -80,5 +82,7 @@ export function results({ history, messages, usage, numbers, expiries = [], serv
       received: iso(numbers.received),
       items: numbers.items.map(({ name, used, resets }) => ({ name, used, resets: resets === undefined ? null : iso(resets) })),
     } : null,
+    /** What was last sent about agents, their health, the queue and CI. Null without it. */
+    telemetry: telemetry ? telemetryData(telemetry, now) : null,
   };
 }

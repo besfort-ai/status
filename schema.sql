@@ -29,5 +29,6 @@ CREATE TABLE IF NOT EXISTS messages (
   PRIMARY KEY (kind, text, sent)
 ) WITHOUT ROWID;
 -- What you add to the page with all checks: your own script in the row 'checks', and the newest list of
--- numbers you sent in the row 'numbers', as JSON with its time of arrival. Without a row nothing is added.
+-- numbers you sent in the row 'numbers', and the newest telemetry in the row 'telemetry', both as JSON with
+-- their time of arrival. Without a row nothing is added.
 CREATE TABLE IF NOT EXISTS extras (name TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID;

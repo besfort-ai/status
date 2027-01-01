@@ -3,6 +3,7 @@ import { daysLeft, isExpiry } from './expiry.ts';
 import { bars, escape, layout, pill, recent, STALE, stateOf, sum, uptime, type State, type Tone } from './layout.ts';
 import { inPercent, OLD, type Item, type Numbers } from './numbers.ts';
 import type { History, Kind, Message, Outage, Slot } from './store.ts';
+import { isTelemetry } from './telemetry.ts';
 import { amount, isUsage, percentUsed, share, type Usage } from './usage.ts';
 import { waits, WAYS, waysOf, type Way } from './ways.ts';
 import { clockIn, duration, fullDay, timeIn } from './words.ts';
@@ -106,7 +107,7 @@ export function checksPage({ history, messages, ways = waysOf({}), all, usage, n
   const more = messages.length <= SHOWN ? ''
     : all ? '<a href="/checks#messages">Show less</a>' : '<a href="/checks?messages=all#messages">Show more</a>';
 
-  const outages = history.outages.filter((item) => !isUsage(item) && !isExpiry(item));
+  const outages = history.outages.filter((item) => !isUsage(item) && !isExpiry(item) && !isTelemetry(item));
   const amounts = usage && `<section>
       <h2>Free amounts at Cloudflare</h2>
       ${!usage.items ? '<p class="quiet">Can’t be read right now. You get a message once this has lasted an hour.</p>' : `<p class="quiet">You get a message at 50% and at 80%.</p>
