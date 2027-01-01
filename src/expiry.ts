@@ -1,6 +1,13 @@
 import type { Expiry } from './config.ts';
-import { DAY, HOUR, type Outage } from './store.ts';
+import { bodyOf, isTime, parse } from './numbers.ts';
+import { DAY, HOUR, saveExpiries, sentRow, type Outage } from './store.ts';
 import { fullDay } from './words.ts';
+
+export interface Expiries {
+  /** When the list arrived, in seconds. */
+  received: number;
+  items: Expiry[];
+}
 
 /** Warnings about a day that comes close are kept beside the outages, under ids that start with this. */
 const PREFIX = 'expiry/';
@@ -9,8 +16,75 @@ const STEPS = [3, 14];
 /** A warning goes out from 07:00 UTC, like the weekly summary, and not in the night. */
 const FROM = 7 * HOUR;
 
+const MOST = 100;
+const MAX_BYTES = 16 * 1024;
+/** 1 to 100 characters without line ends, control characters and halves of characters. */
+const WHAT = /^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}]{1,100}$/u;
+const FIELDS = ['what', 'on'];
+
+/** Whether this is a day such as 2027-01-31 that exists. */
+function isDay(text: string): boolean {
+  const date = new Date(text);
+  return /^\d{4}-\d\d-\d\d$/.test(text) && !Number.isNaN(date.getTime()) && date.toISOString().startsWith(text);
+}
+
+function isExpiryEntry(entry: unknown): entry is Expiry {
+  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return false;
+  const { what, on } = entry as Record<string, unknown>;
+  return Object.keys(entry).every((field) => FIELDS.includes(field))
+    && typeof what === 'string' && WHAT.test(what) && what.trim() !== ''
+    && typeof on === 'string' && isDay(on);
+}
+
+const isExpiryList = (list: unknown): list is Expiry[] =>
+  Array.isArray(list) && list.length <= MOST && list.every(isExpiryEntry)
+  && new Set(list.map(({ what, on }) => `${on}\0${what}`)).size === list.length;
+
+/** Stores the list of expiry dates in the request in place of the one before. A list with a mistake changes nothing. */
+export async function receiveExpiries(request: Request, db: D1Database): Promise<Response> {
+  const body = await bodyOf(request, MAX_BYTES);
+  if (body === undefined) return new Response('The list is longer than 16 KB.', { status: 400 });
+  const items = parse(body);
+  if (!isExpiryList(items)) {
+    return new Response(`This is not a JSON list of up to ${MOST} entries, each with what (1 to 100 characters) and on (YYYY-MM-DD).`, { status: 400 });
+  }
+  await saveExpiries(db, JSON.stringify({ received: Math.floor(Date.now() / 1000), items } satisfies Expiries));
+  return new Response(null, { status: 204 });
+}
+
+/** A stored row, or undefined when there is none or it is not valid. */
+export function storedExpiries(body: string | undefined): Expiries | undefined {
+  const row = parse(body ?? '') as Partial<Expiries> | null | undefined;
+  if (!isTime(row?.received) || !isExpiryList(row.items)) return undefined;
+  return { received: row.received, items: row.items };
+}
+
+/** The newest pushed list of expiry dates, or undefined when there is none. Fails when it can't be read. */
+export async function readExpiries(db: D1Database): Promise<Expiries | undefined> {
+  const body = await sentRow(db, 'expiries');
+  const found = storedExpiries(body);
+  if (body !== undefined && !found) throw new Error('The stored expiries are not valid');
+  return found;
+}
+
+/** Combines the static list with pushed entries, keeping each (what, on) pair once. */
+export function mergeExpiries(configured: Expiry[], pushed: Expiry[] = []): Expiry[] {
+  if (!pushed.length) return configured;
+  const seen = new Set(configured.map(({ what, on }) => `${on}\0${what}`));
+  return [...configured, ...pushed.filter(({ what, on }) => !seen.has(`${on}\0${what}`))];
+}
+
 /** Whole days from today to that day, counted in UTC. Below 0 when it has passed. */
 export const daysLeft = (on: string, now: number) => (Date.parse(on) / 1000 - (now - (now % DAY))) / DAY;
+
+/** The expiry warnings due at `now`, keyed by their outage service id. */
+export function dueExpiries(list: Expiry[], now: number): Record<string, string> {
+  return Object.fromEntries(list.flatMap(({ what, on }) => {
+    const end = Date.parse(on) / 1000;
+    const step = STEPS.find((days) => now >= end - days * DAY + FROM);
+    return step ? [[`${PREFIX}${step}/${on}/${what}`, what]] : [];
+  }));
+}
 
 /**
  * Writes down which warnings are due. Only the closest one of a date counts, so a date that is entered late gets
@@ -18,11 +92,7 @@ export const daysLeft = (on: string, now: number) => (Date.parse(on) / 1000 - (n
  * so no message says that it is over. It takes two statements for any number of dates, as D1 limits them in a round.
  */
 export function expiryWarnings(db: D1Database, list: Expiry[], now: number): D1PreparedStatement[] {
-  const due = JSON.stringify(Object.fromEntries(list.flatMap(({ what, on }) => {
-    const end = Date.parse(on) / 1000;
-    const step = STEPS.find((days) => now >= end - days * DAY + FROM);
-    return step ? [[`${PREFIX}${step}/${on}/${what}`, what]] : [];
-  })));
+  const due = JSON.stringify(dueExpiries(list, now));
   return [
     db.prepare(`DELETE FROM outages WHERE service LIKE '${PREFIX}%' AND service NOT IN (SELECT key FROM json_each(?))`).bind(due),
     db.prepare(`INSERT INTO outages (service, started, reason) SELECT key, ?2, value FROM json_each(?1)

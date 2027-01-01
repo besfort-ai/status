@@ -3,7 +3,7 @@ import { databaseDown, message } from './alarm.ts';
 import { check } from './check.ts';
 import { checksPage } from './checks.ts';
 import { address, expiries, maintenance, services, type Service } from './config.ts';
-import { expiryWarnings, isGone } from './expiry.ts';
+import { dueExpiries, expiryWarnings, isGone, mergeExpiries, readExpiries, receiveExpiries, storedExpiries } from './expiry.ts';
 import { feed } from './feed.ts';
 import { maySend, readNumbers, receive, type NumbersEnv } from './numbers.ts';
 import { page, unavailable } from './page.ts';
@@ -244,7 +244,6 @@ export async function run(env: Env, now: number, pause?: number): Promise<void> 
     ...paused.map(({ id }) => twice(() => env.DB.batch(endings(env.DB, id, now)), pause)),
     // A list that can't be read is reported like an outage, with one message now and one when it is right again.
     twice(() => mark(env.DB, 'MORE_SERVICES', broken ? 'The list is not valid, so its services are not checked' : '', now).run(), pause),
-    twice(() => env.DB.batch(expiryWarnings(env.DB, expiries, now)), pause),
     ...(now % 600 < 120 ? [twice(() => watchUsage(env, now, reading), pause)] : []),
   ]);
   for (const result of saved) if (result.status === 'rejected') console.error('Not written down', result.reason);
@@ -252,17 +251,30 @@ export async function run(env: Env, now: number, pause?: number): Promise<void> 
   let writeFailed = saved.some(({ status }) => status === 'rejected');
   const find = () => inTime(untold(env.DB, now), PATIENCE).catch(() => undefined);
   let found = await find();
-  const changed = found && alarmChanges(found.telemetry, found.open, now);
-  if (changed) {
+  const known = mergeExpiries(expiries, storedExpiries(found?.expiries)?.items);
+  let refresh = false;
+  if (found) {
+    const newExpiry = Object.keys(dueExpiries(known, now)).some((id) => !found!.openExpiries.includes(id));
     try {
-      await twice(() => writeAlerts(env.DB, changed.over, changed.due, now), pause);
-      // Once more, so what has just changed is told in this round.
-      found = await find();
+      await twice(() => env.DB.batch(expiryWarnings(env.DB, known, now)), pause);
+      if (newExpiry) refresh = true;
     } catch (error) {
       console.error('Not written down', error);
       writeFailed = true;
     }
   }
+  const changed = found && alarmChanges(found.telemetry, found.open, now);
+  if (changed) {
+    try {
+      await twice(() => writeAlerts(env.DB, changed.over, changed.due, now), pause);
+      refresh = true;
+    } catch (error) {
+      console.error('Not written down', error);
+      writeFailed = true;
+    }
+  }
+  // Once more, so what has just changed is told in this round.
+  if (refresh) found = await find();
   const news = found?.news;
   const goesOn = (outage: Outage) => outage.ended === null && isUsage(outage);
   // Most rounds don't read the free amounts. One with such an alarm to tell does, because it can be over without its end
@@ -270,7 +282,7 @@ export async function run(env: Env, now: number, pause?: number): Promise<void> 
   const raised = new Map(env.USAGE_TOKEN && news?.some(goesOn) ? alarms(await reading()) : []);
   // What is over waits until its end is written, and is told with it then.
   const isTrue = (outage: Outage) => outage.ended !== null
-    || (goesOn(outage) ? !!raised.get(outage.service) : !(over.has(outage.service) || isGone(outage, expiries)));
+    || (goesOn(outage) ? !!raised.get(outage.service) : !(over.has(outage.service) || isGone(outage, known)));
   if (news) await tellNews(env, news.filter(isTrue), all, now, writeFailed);
   if (!news || writeFailed) await tellWithoutDatabase(env, down.sort(), now);
   // The weekly summary needs a database that can be read and written.
@@ -326,13 +338,14 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
     unread.push(what);
     return undefined;
   });
-  const [history, sent, items, script, numbers, telemetry] = await Promise.all([
+  const [history, sent, items, script, numbers, telemetry, pushedExpiries] = await Promise.all([
     inTime(read(env.DB, now), VISIT), inTime(messages(env.DB, 10), VISIT), env.USAGE_TOKEN ? usage(env, now) : undefined,
     inTime(hasExtra(env.DB), VISIT).catch(() => false), optional('numbers', readNumbers(env.DB)),
-    optional('telemetry', readTelemetry(env.DB)),
+    optional('telemetry', readTelemetry(env.DB)), optional('expiries', readExpiries(env.DB)),
   ]);
   const found = {
-    history, messages: sent, ways: waysOf(env), usage: env.USAGE_TOKEN ? { items } : undefined, numbers, telemetry, services: all, broken, now, expiries,
+    history, messages: sent, ways: waysOf(env), usage: env.USAGE_TOKEN ? { items } : undefined, numbers, telemetry, services: all, broken, now,
+    expiries: mergeExpiries(expiries, pushedExpiries?.items),
     shown: services.map(({ id }) => id),
     working: all.map(({ id }) => id).filter((id) => planned(id, now)),
   };
@@ -361,6 +374,7 @@ async function answer(request: Request, env: Env, ctx: ExecutionContext): Promis
   // Without the right key the answer is the one of an unknown address, so nobody can tell whether this is in use.
   if (url.pathname === '/numbers' && await maySend(request, env)) return receive(request, env.DB);
   if (url.pathname === '/telemetry' && await maySend(request, env)) return receiveTelemetry(request, env.DB);
+  if (url.pathname === '/expiries' && await maySend(request, env)) return receiveExpiries(request, env.DB);
   const kind = PAGES[url.pathname];
   if (!kind) return new Response('Not found', { status: 404 });
   const headers = { ...PUBLIC, ...kind.headers };

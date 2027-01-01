@@ -111,36 +111,44 @@ export interface Untold {
   /** The stored telemetry, if any, and the ids of its open alarms. */
   telemetry: string | undefined;
   open: string[];
+  /** The stored expiry dates, if any, and the ids of its open warnings. */
+  expiries: string | undefined;
+  openExpiries: string[];
 }
 
 const isBeforeExtras = (error: unknown) => String(error).includes('no such table: extras');
 
-/** Stands in told_down for the rows that only say which alarms about telemetry are open. No real state is below 0. */
+/** Stand in told_down for rows that only say which telemetry or expiry alarms are open. No real state is below 0. */
 const OPEN = -1;
+const OPEN_EXPIRY = -2;
 
 /**
  * A way that still has to accept one of the news may no longer be set.
  * Free amounts that can't be read are told only after an hour, because that often ends by itself.
  * When that lasted an hour but isn't marked, the end is given too: the start can have been told and not marked.
- * The telemetry and its open alarms come with the same statement, as D1 limits the statements in a round.
+ * The telemetry, pushed expiries and their open alarms come with the same statement, as D1 limits the statements in a round.
  */
 export async function untold(db: D1Database, now: number): Promise<Untold> {
   const news = `SELECT * FROM outages WHERE (told_down = 0 OR (told_down & ?4) > 0 OR (ended IS NOT NULL AND (told_up = 0 OR (told_up & ?4) > 0)))
     AND NOT (service = ?1 AND told_down = 0 AND COALESCE(ended - started < ?3, started > ?2))`;
-  // The row without a service holds the telemetry in place of the reason.
-  const telemetry = `UNION ALL SELECT '', 0, NULL, body, 0, 0 FROM extras WHERE name = 'telemetry'
-    UNION ALL SELECT service, started, ended, reason, ${OPEN}, 0 FROM outages WHERE service LIKE 'telemetry/%' AND ended IS NULL`;
+  // Rows without a service hold extras in place of the reason: started = 0 for telemetry, started = 1 for expiries.
+  const extras = `UNION ALL SELECT '', 0, NULL, body, 0, 0 FROM extras WHERE name = 'telemetry'
+    UNION ALL SELECT '', 1, NULL, body, 0, 0 FROM extras WHERE name = 'expiries'
+    UNION ALL SELECT service, started, ended, reason, ${OPEN}, 0 FROM outages WHERE service LIKE 'telemetry/%' AND ended IS NULL
+    UNION ALL SELECT service, started, ended, reason, ${OPEN_EXPIRY}, 0 FROM outages WHERE service LIKE 'expiry/%'`;
   const ask = async (sql: string) =>
     db.prepare(`${sql} ORDER BY started`).bind(UNREAD, now - HOUR, HOUR, MISSING).all<Outage>();
-  const { results } = await ask(`${news} ${telemetry}`).catch((error: unknown) => {
-    // A database from before the table extras has no telemetry, and its news must still go out.
+  const { results } = await ask(`${news} ${extras}`).catch((error: unknown) => {
+    // A database from before the table extras has no telemetry or pushed expiries, and its news must still go out.
     if (!isBeforeExtras(error)) throw error;
     return ask(news);
   });
   return {
-    news: results.filter(({ service, told_down }) => service && told_down !== OPEN),
-    telemetry: results.find(({ service }) => !service)?.reason,
+    news: results.filter(({ service, told_down }) => service && told_down >= 0),
+    telemetry: results.find(({ service, started }) => !service && started === 0)?.reason,
     open: results.filter(({ told_down }) => told_down === OPEN).map(({ service }) => service),
+    expiries: results.find(({ service, started }) => !service && started === 1)?.reason,
+    openExpiries: results.filter(({ told_down }) => told_down === OPEN_EXPIRY).map(({ service }) => service),
   };
 }
 
@@ -199,9 +207,9 @@ export async function hasExtra(db: D1Database): Promise<boolean> {
 }
 
 /** What a program of yours can send. */
-export type Source = 'numbers' | 'telemetry';
+export type Source = 'numbers' | 'telemetry' | 'expiries';
 
-/** The numbers or the telemetry you sent, as they were stored, or undefined when nothing was. */
+/** The numbers, telemetry or expiry dates you sent, as they were stored, or undefined when nothing was. */
 export async function sentRow(db: D1Database, name: Source): Promise<string | undefined> {
   try {
     const { results } = await db.prepare('SELECT body FROM extras WHERE name = ?').bind(name).all<{ body: string }>();
@@ -218,6 +226,10 @@ export async function saveNumbers(db: D1Database, body: string): Promise<void> {
 
 export async function saveTelemetry(db: D1Database, body: string): Promise<void> {
   await db.prepare("INSERT INTO extras (name, body) VALUES ('telemetry', ?) ON CONFLICT (name) DO UPDATE SET body = excluded.body").bind(body).run();
+}
+
+export async function saveExpiries(db: D1Database, body: string): Promise<void> {
+  await db.prepare("INSERT INTO extras (name, body) VALUES ('expiries', ?) ON CONFLICT (name) DO UPDATE SET body = excluded.body").bind(body).run();
 }
 
 /** Ends the alarms in `over` and starts those in `due`, with two statements for any number of them. */

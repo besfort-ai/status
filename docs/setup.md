@@ -191,6 +191,16 @@ You get one message 14 days before and one 3 days before, from 07:00 UTC, and `/
 
 **The date is not checked against anything.** After you renew, put the new one in, and the warning ends by itself. When something is renewed automatically, its date changes too. `npm test` finds a date that isn't a real day in this form, but it can't tell whether it is the right one. A day in the past is accepted and shows as "Ran out".
 
+To keep private expiry dates out of your repository, a program of yours can also send them to `POST /expiries` using the same `NUMBERS_KEY` as [the numbers](#show-numbers-of-your-own):
+
+```sh
+curl --header "@$HOME/.status-numbers" \
+  --data '[{ "what": "Certificate of shop.example.com", "on": "2027-04-30" }]' \
+  https://status.example.com/expiries
+```
+
+The list has 0 to 100 entries and at most 16 KB, each with `what` (1 to 100 characters on one line) and `on` (`YYYY-MM-DD`), without duplicate `(what, on)` pairs. Each push replaces the pushed list in the database and is merged with `expiries` in `src/config.ts`. An empty list clears the pushed entries, and a payload with a mistake returns 400 without changing what was stored.
+
 ## Which time is shown
 
 The public page, `/feed.xml`, `/status.json` and the messages use UTC, for every visitor. UTC has no summer time. A day also runs from midnight to midnight UTC: in the bars and the uptime, in the weekly summary on Monday, which goes out from 07:00, in the warnings about dates and when old results are deleted.
