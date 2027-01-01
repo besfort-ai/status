@@ -10,7 +10,8 @@ import { page, unavailable } from './page.ts';
 import { plannedAt } from './planned.ts';
 import { results } from './results.ts';
 import { status, unknownStatus } from './status.ts';
-import { cleanUp, DAY, endAtMaintenance, extra, hasExtra, HOUR, inTime, mark, markTold, messages, note, read, save, statesSince, untold, type Outage } from './store.ts';
+import { alarmChanges, isTelemetry, readTelemetry, receiveTelemetry } from './telemetry.ts';
+import { cleanUp, DAY, endAtMaintenance, extra, hasExtra, HOUR, inTime, mark, markTold, messages, note, read, save, statesSince, untold, writeAlerts, type Outage } from './store.ts';
 import { themeHash } from './theme.ts';
 import { alarms, isUsage, UNREAD, usage, type UsageEnv } from './usage.ts';
 import { outcome, told, waits, waysOf, type Note, type Way, type WaysEnv } from './ways.ts';
@@ -137,8 +138,10 @@ async function tellWithoutDatabase(env: Env, down: string[], now: number): Promi
 
 /** What was told while the database could not keep it, in the cache of the Cloudflare location. */
 const TOLD = `${address}/told`;
-/** As many outages as fit into one message, and as are marked as told in one round. */
+/** At most this many outages go into one message. */
 const LINES = 30;
+/** And at most this many characters, as Telegram refuses a message with more than 4096. */
+const LENGTH = 4000;
 
 /** An outage, and whether its start or its end is the news, for one way. */
 const newsKey = ({ id }: Way, { service, started, ended }: Outage) => `${id}/${service}/${started}/${ended === null ? 'start' : 'end'}`;
@@ -174,15 +177,21 @@ async function tellNews(env: Env, found: Outage[], all: Service[], now: number, 
   };
 
   // Each way has its own list, so one that accepts nothing doesn't hold up another. Mostly the lists are the same,
-  // and then it is one message. Together they are not longer than what can be marked.
+  // and then it is one message. What doesn't fit into it goes out with the next round. Alarms about telemetry can be
+  // many at once, so what else there is comes before them.
+  const sorted = [...found].sort((a, b) => Number(isTelemetry(a)) - Number(isTelemetry(b)));
   const known: [Way, Outage][] = [];
   const lists = new Map<string, { fresh: Outage[]; ways: Way[] }>();
   for (const way of ways) {
-    const news = found.filter((outage) => isNews(way, outage));
+    const news = sorted.filter((outage) => isNews(way, outage));
     known.push(...news.filter((outage) => toldLately(way, outage)).map((outage): [Way, Outage] => [way, outage]));
-    const fresh = news.filter((outage) => !toldLately(way, outage)).slice(0, Math.floor(LINES / ways.length));
+    const fresh = news.filter((outage) => !toldLately(way, outage)).slice(0, LINES);
     if (!fresh.length) continue;
-    const text = message(fresh, all, now);
+    let text = message(fresh, all, now);
+    while (text.length > LENGTH && fresh.length > 1) {
+      fresh.pop();
+      text = message(fresh, all, now);
+    }
     lists.set(text, { fresh, ways: [...lists.get(text)?.ways ?? [], way] });
   }
   const accepted = (await Promise.all([...lists].map(async ([text, { fresh, ways }]) => {
@@ -199,8 +208,7 @@ async function tellNews(env: Env, found: Outage[], all: Service[], now: number, 
   }
   let keep = writeFailed;
   try {
-    // D1 allows a limited number of statements in a round. The rest is marked with the next one.
-    await inTime(markTold(env.DB, [...by].slice(0, LINES).map(([outage, by]) => ({
+    await inTime(markTold(env.DB, [...by].map(([outage, by]) => ({
       ...outage,
       told_down: told(outage.told_down, ways, by),
       told_up: outage.ended === null ? 0 : told(outage.told_up, ways, by),
@@ -241,8 +249,21 @@ export async function run(env: Env, now: number, pause?: number): Promise<void> 
   ]);
   for (const result of saved) if (result.status === 'rejected') console.error('Not written down', result.reason);
 
-  const writeFailed = saved.some(({ status }) => status === 'rejected');
-  const news = await inTime(untold(env.DB, now), PATIENCE).catch(() => undefined);
+  let writeFailed = saved.some(({ status }) => status === 'rejected');
+  const find = () => inTime(untold(env.DB, now), PATIENCE).catch(() => undefined);
+  let found = await find();
+  const changed = found && alarmChanges(found.telemetry, found.open, now);
+  if (changed) {
+    try {
+      await twice(() => writeAlerts(env.DB, changed.over, changed.due, now), pause);
+      // Once more, so what has just changed is told in this round.
+      found = await find();
+    } catch (error) {
+      console.error('Not written down', error);
+      writeFailed = true;
+    }
+  }
+  const news = found?.news;
   const goesOn = (outage: Outage) => outage.ended === null && isUsage(outage);
   // Most rounds don't read the free amounts. One with such an alarm to tell does, because it can be over without its end
   // being written. While they can't be read, only that is told, and an alarm about an amount waits.
@@ -299,12 +320,13 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
   }
 
   const { all, broken } = watched(env);
-  const [history, sent, items, script, numbers] = await Promise.all([
+  const [history, sent, items, script, numbers, telemetry] = await Promise.all([
     inTime(read(env.DB, now), VISIT), inTime(messages(env.DB, 10), VISIT), env.USAGE_TOKEN ? usage(env, now) : undefined,
     inTime(hasExtra(env.DB), VISIT).catch(() => false), inTime(readNumbers(env.DB), VISIT).catch(() => undefined),
+    inTime(readTelemetry(env.DB), VISIT).catch(() => undefined),
   ]);
   const found = {
-    history, messages: sent, ways: waysOf(env), usage: env.USAGE_TOKEN ? { items } : undefined, numbers, services: all, broken, now, expiries,
+    history, messages: sent, ways: waysOf(env), usage: env.USAGE_TOKEN ? { items } : undefined, numbers, telemetry, services: all, broken, now, expiries,
     shown: services.map(({ id }) => id),
     working: all.map(({ id }) => id).filter((id) => planned(id, now)),
   };
@@ -332,6 +354,7 @@ async function answer(request: Request, env: Env, ctx: ExecutionContext): Promis
   if (CHECKS.includes(url.pathname)) return checks(request, env, url);
   // Without the right key the answer is the one of an unknown address, so nobody can tell whether this is in use.
   if (url.pathname === '/numbers' && await maySend(request, env)) return receive(request, env.DB);
+  if (url.pathname === '/telemetry' && await maySend(request, env)) return receiveTelemetry(request, env.DB);
   const kind = PAGES[url.pathname];
   if (!kind) return new Response('Not found', { status: 404 });
   const headers = { ...PUBLIC, ...kind.headers };

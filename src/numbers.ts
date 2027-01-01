@@ -1,7 +1,7 @@
 import { numbersRow, saveNumbers } from './store.ts';
 
 export interface NumbersEnv {
-  /** The key a program of yours needs to send numbers. Without it nobody can send any. */
+  /** The key a program of yours needs to send numbers or telemetry. Without it nobody can send any. */
   NUMBERS_KEY?: string;
 }
 
@@ -29,7 +29,7 @@ const NAME = /^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}]{1,40}$/u;
 const FIELDS = ['name', 'used', 'resets'];
 
 /** Up to the year 9999. A time in milliseconds is beyond that, so this mistake is noticed. */
-const isTime = (value: unknown): value is number => Number.isInteger(value) && Number(value) >= 0 && Number(value) < 253_402_300_800;
+export const isTime = (value: unknown): value is number => Number.isInteger(value) && Number(value) >= 0 && Number(value) < 253_402_300_800;
 
 function isItem(entry: unknown): entry is Item {
   if (typeof entry !== 'object' || entry === null) return false;
@@ -43,7 +43,7 @@ function isItem(entry: unknown): entry is Item {
 const isList = (list: unknown): list is Item[] =>
   Array.isArray(list) && list.length <= MOST && list.every(isItem) && new Set(list.map(({ name }) => name)).size === list.length;
 
-function parse(text: string): unknown {
+export function parse(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
@@ -53,7 +53,7 @@ function parse(text: string): unknown {
 
 const hash = (text: string) => crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
 
-/** Whether this request may send numbers. Hashes have the same length, so comparing them takes the same time for each key. */
+/** Whether this request may send numbers or telemetry. Hashes have the same length, so comparing them takes the same time for each key. */
 export async function maySend(request: Request, { NUMBERS_KEY: key }: NumbersEnv): Promise<boolean> {
   if (!key || request.method !== 'POST') return false;
   const [given, right] = await Promise.all([hash(request.headers.get('authorization') ?? ''), hash(`Bearer ${key}`)]);
@@ -61,12 +61,12 @@ export async function maySend(request: Request, { NUMBERS_KEY: key }: NumbersEnv
 }
 
 /** The body as text, or undefined when it is too long. Counts what arrives, because content-length can be wrong. */
-async function bodyOf(request: Request): Promise<string | undefined> {
+export async function bodyOf(request: Request, most = MAX_BYTES): Promise<string | undefined> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   for await (const chunk of request.body ?? []) {
     size += chunk.byteLength;
-    if (size > MAX_BYTES) return undefined;
+    if (size > most) return undefined;
     chunks.push(chunk);
   }
   return new Blob(chunks).text();

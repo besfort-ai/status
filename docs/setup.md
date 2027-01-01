@@ -165,7 +165,7 @@ The Worker itself has no hardcoded limit on the number of services. How many it 
 - [Subrequests in one run](https://developers.cloudflare.com/workers/platform/limits/), with up to three visits to each service.
 - [D1 rows written per day](https://developers.cloudflare.com/d1/platform/pricing/).
 
-**On the Free plan, six services are a safe number**, counting `src/config.ts` and `MORE_SERVICES` together. With six, the round with the weekly summary and the free amounts needs 48 queries, and with seven it needs 52. An alarm in that same round can still take six over the limit. Results and alarms are written first, so then it is the summary that can be delayed or missing from the messages on `/checks`. With many more services, results and alarms fail too. `npm test` reports more than six entries in `src/config.ts`, but it can't see `MORE_SERVICES`.
+**On the Free plan, six services are a safe number**, counting `src/config.ts` and `MORE_SERVICES` together. With six, the round with the weekly summary and the free amounts needs 48 queries, and with seven it needs 52. An alarm in that same round can still take six over the limit. Any number of alarms in one message needs 3 queries more: 2 to note the message and 1 to mark them as told. When alarms about [telemetry](#send-telemetry-about-your-agents) start or end, another 3 come before that: 2 to write them down and 1 to read the news again. It is more when Telegram and the webhook get different messages. Results and alarms are written first, so then it is the summary that can be delayed or missing from the messages on `/checks`. With many more services, results and alarms fail too. `npm test` reports more than six entries in `src/config.ts`, but it can't see `MORE_SERVICES`.
 
 Planned maintenance goes into `src/config.ts` too. The service isn't checked in that time, so there is no alarm and the uptime stays as it is. An outage that is still open ends at the start of the maintenance, with one message to you. If the service is still down afterwards, a new outage starts:
 
@@ -319,3 +319,48 @@ The list has 0 to 20 entries and at most 8 KB:
 Each list replaces the one before, and an empty list removes the section. A list with a mistake is refused, and the one before stays. A wrong key gets the answer "Not found".
 
 Send the list again at least every 30 minutes, also when nothing has changed. Otherwise the page shows the time of the last update, the bars turn grey and the percent loses its color.
+
+## Send telemetry about your agents
+
+A program of yours can send the state of its agents, such as coding assistants that work through a queue, and you get a message when one needs you. It uses the same key as [the numbers](#show-numbers-of-your-own): follow steps 1 to 3 there, then send:
+
+```sh
+curl --header "@$HOME/.status-numbers" --data @telemetry.json https://status.example.com/telemetry
+```
+
+```json
+{
+  "agents": [{ "id": "agent-a", "state": "idle", "idleSince": 1801425600,
+    "windows": [{ "kind": "5h", "used": 0.6, "resets": 1801440000 }, { "kind": "7d", "used": 0.3 }] }],
+  "health": [{ "id": "db", "group": "infra", "name": "Database", "state": "ok" }],
+  "queue": { "ready": 2, "inProgress": 1, "inReview": 0, "blocked": 0, "open": 3 },
+  "ci": { "minutesUsed": 120, "minutesLimit": 2000 }
+}
+```
+
+The answer is 204, or 400 for a payload with a mistake, which changes nothing. It can be at most 16 KB. Unknown fields are refused, and texts can't have control characters. All times are whole seconds since 1970.
+
+| Field | Value |
+| --- | --- |
+| `agents` | Up to 16, each with its own `id` of 1 to 40 characters, a `state` of `busy`, `idle`, `down` or `limited`, maybe `idleSince`, and `windows`. |
+| `windows` | At most one of each `kind`, `5h` and `7d`, with `used` from 0 to 1, and maybe `resets` and a number `pace`. |
+| `health` | Up to 32, each with its own `id`, a `group` of `infra`, `pool`, `sync` or `runner`, a `name` of 1 to 40 characters, a `state` of `ok`, `warn` or `down`, and maybe `detail` of 1 to 80 characters and `ageSec`. |
+| `queue` | Optional. The counts `ready`, `inProgress`, `inReview`, `blocked` and `open`, and maybe `failureRate24h` from 0 to 1. |
+| `ci` | Optional. Any of `minutesUsed`, `minutesLimit`, `resetsAt`, `runnersOnline`, `runnersBusy` and `queuedJobs`. |
+
+Each payload replaces the one before. The next check looks at it, and you get one message when one of these starts and one when it is over:
+
+- A window is used up. When the agent is still `limited` and no window is full, the alarm stays until it isn't.
+- An agent is `limited` although no window is used up. The message says how full its fullest window is.
+- An agent is `idle` and `queue.ready` is above 0, both for 10 minutes.
+- All agents are `idle` and nothing is ready, both for 10 minutes. The message says whether work is blocked or the queue is empty.
+- A health item is `down`.
+- Nothing arrived for 30 minutes. Until something does, the other alarms stay as they are.
+
+The time for the queue counts from the first payload in a row that said so, and so does the time for an agent without `idleSince`. When many alarms come at once, a message takes as many as fit, outages of services first, and the rest follows with the next checks.
+
+So send at least every few minutes. `/checks/results.json` has the newest payload as `telemetry`, with times in UTC and `stale` set after 30 minutes, and nothing of it is public. To stop, delete it together with its open alarms. Otherwise you get the message that nothing arrives, and alarms that are still open never end. No message says that the deleted ones are over:
+
+```sh
+npx wrangler d1 execute DB --remote --command "DELETE FROM extras WHERE name = 'telemetry'; DELETE FROM outages WHERE service LIKE 'telemetry/%' AND ended IS NULL"
+```
