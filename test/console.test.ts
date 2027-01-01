@@ -242,10 +242,10 @@ test('the health that was sent stands in one list for each group', () => {
 
 test('the view of the queue and CI has the minutes, the reset, the runners and the waiting jobs', () => {
   const ci = (sentCi: Telemetry['ci']) => view(page(sent({ ci: sentCi! })), 'queue').split('<h2>CI and runners</h2>')[1]!;
-  const facts = (html: string) => [...html.split('class="facts"')[1]!.matchAll(/<li>(.*?)<\/li>/g)].map(([, text]) => text!.replace(/<[^>]*>/g, ''));
+  const facts = (html: string) => [...html.split('class="facts"')[1]!.matchAll(/<li>(.*?)<\/li>/g)].map(([, text]) => text!);
   const full = ci({ minutesUsed: 1200, minutesLimit: 2000, resetsAt: NOW + 2 * 86400 + 3600, runnersOnline: 3, runnersBusy: 1, queuedJobs: 4 });
   assert.match(full, /<p class="value">60%<\/p><svg[^>]*><rect class="mid" width="60%"/);
-  assert.deepEqual(facts(full), ['1200 of 2000 minutes used', '↻ 2d 1h · 12 Jan, 13:00', '1 of 3 runners busy', '4 jobs waiting']);
+  assert.deepEqual(facts(full), ['1200 of 2000 minutes used', '<span class="nowrap">↻ 2d 1h · 12 Jan, 13:00</span>', '1 of 3 runners busy', '4 jobs waiting']);
   const little = ci({ minutesUsed: 30, resetsAt: NOW - 60, runnersOnline: 2 });
   assert.equal(little.includes('class="meter"'), false);
   assert.deepEqual(facts(little), ['30 minutes used', '2 runners online']);
