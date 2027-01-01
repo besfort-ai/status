@@ -23,6 +23,7 @@ const IDLE = 10 * 60;
 const PREFIX = 'telemetry/';
 const STALE = `${PREFIX}stale`;
 const POOL = `${PREFIX}pool/all-idle`;
+const QUEUE_MISSING = `${PREFIX}queue/missing`;
 
 export const isTelemetry = ({ service }: Outage) => service.startsWith(PREFIX);
 
@@ -112,8 +113,8 @@ export async function receiveTelemetry(request: Request, db: D1Database): Promis
 }
 
 const words = (kind: string) => (kind === '7d' ? 'weekly' : kind);
-/** The id of the alarm about a full window, or about an agent that is limited while no window is full. */
-const quota = (agent: string, kind: Kind | 'limit') => `${PREFIX}quota/${agent}/${kind}`;
+/** The id of the alarm about a full window, missing window, or about an agent that is limited while no window is full. */
+const quota = (agent: string, kind: Kind | 'limit' | 'missing') => `${PREFIX}quota/${agent}/${kind}`;
 
 /**
  * Which of the open alarms are over, and which new ones are due with their text. What the telemetry
@@ -155,9 +156,15 @@ export function changes({ received, queueSince, agents, health, queue }: Telemet
       // Never 100%, as no window is full here.
       fullest ? `, ${words(fullest.kind)} window at ${Math.min(99, Math.round(fullest.used * 100))}%${resets(fullest)}` : ''}.`);
 
+    const missing = (['5h', '7d'] as const).filter((kind) => !windows.some((each) => each.kind === kind));
+    set(quota(id, 'missing'), state !== 'down' && missing.length > 0,
+      () => `Agent ${id}: missing ${missing.map(words).join(' and ')} usage ${missing.length === 1 ? 'window' : 'windows'}.`);
+
     const waiting = state === 'busy' || queue?.ready === 0 ? false : queue && idle(agent) ? true : undefined;
     set(`${PREFIX}idle/${id}`, waiting, () => `Agent ${id}: idle for ${Math.floor((now - since(agent)) / 60)} min while work is ready (${queue!.ready}).`);
   }
+
+  set(QUEUE_MISSING, !queue && agents.some(({ state }) => state !== 'down'), () => 'Telemetry: queue data is missing.');
 
   const stuck = !agents.length || agents.some(({ state }) => state === 'busy') || (queue && queue.ready > 0) ? false
     : queue && agents.every(idle) ? true : undefined;
@@ -190,10 +197,12 @@ export function telemetryLine({ service, reason, ended }: Outage): string {
   if (type === 'quota') {
     const at = rest.lastIndexOf('/');
     const kind = rest.slice(at + 1);
+    if (kind === 'missing') return `🟢 Agent ${rest.slice(0, at)}: usage windows arriving again.`;
     return `🟢 Agent ${rest.slice(0, at)}: ${kind === 'limit' ? 'no longer limited' : `${words(kind)} limit no longer reached`}.`;
   }
   if (type === 'idle') return `🟢 Agent ${rest}: no longer idle with work ready.`;
   if (type === 'pool') return '🟢 No longer all agents idle with nothing ready.';
+  if (type === 'queue') return '🟢 Telemetry: queue data arriving again.';
   if (type === 'health') return `🟢 Health check ${rest}: no longer down.`;
   return '🟢 Telemetry: arriving again.';
 }

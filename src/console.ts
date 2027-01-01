@@ -126,7 +126,12 @@ export function consoleParts({ telemetry, unread, services, expiries, usage, num
       for (const { kind, used } of windows) {
         if (used >= 0.8) need('bad', 'quotas', `${escape(id)}: ${WINDOW[kind].toLowerCase()} window at ${shown(percent(used))}`);
       }
+      if (state !== 'down') {
+        const missing = (['5h', '7d'] as const).filter((kind) => !windows.some((each) => each.kind === kind));
+        if (missing.length) need('warn', 'quotas', `${escape(id)}: missing ${missing.map((kind) => WINDOW[kind].toLowerCase()).join(' and ')} usage ${missing.length === 1 ? 'window' : 'windows'}`);
+      }
     }
+    if (!queue && agents.some(({ state }) => state !== 'down')) need('warn', 'queue', 'Queue telemetry is missing');
     if (stuck) need(stuck, 'queue', queue!.blocked ? `All agents are idle and work is blocked: ${queue!.blocked} blocked, none ready` : 'All agents are idle and the queue is empty');
     else if (queue?.ready && agents.some(({ state }) => state === 'idle')) need('warn', 'queue', `An agent is idle while ${queue.ready} ${queue.ready === 1 ? 'is' : 'are'} ready`);
     if ((minutes ?? 0) >= 80) need('bad', 'queue', `CI minutes at ${shown(minutes!)}`);

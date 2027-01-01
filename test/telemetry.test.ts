@@ -74,6 +74,7 @@ const tick = (t: TestContext, minute: number) => {
 type Data = Record<string, unknown>;
 const data = (agents: Data[] = [], rest: Data = {}) => ({ agents, health: [], ...rest });
 const queue = (ready: number, blocked = 0) => ({ ready, inProgress: 0, inReview: 0, blocked, open: ready + blocked });
+const bothWindows = (used5h = 0.1, used7d = 0.2) => [{ kind: '5h', used: used5h }, { kind: '7d', used: used7d }];
 const agent = (state: string, rest: Data = {}) => ({ id: 'agent-a', state, windows: [], ...rest });
 const window5h = (used: number, rest: Data = {}) => ({ kind: '5h', used, ...rest });
 
@@ -205,9 +206,9 @@ function agentsOf(state: string) {
   return data([agent(state)]);
 }
 
-for (const [kind, words] of [['5h', '5h'], ['7d', 'weekly']] as const) {
+for (const [kind, other, words] of [['5h', '7d', '5h'], ['7d', '5h', 'weekly']] as const) {
   test(`one alarm when the ${words} window is full, and one line when it is not any more`, async (t) => {
-    const at = (used: number) => data([agent('busy', { windows: [{ kind, used, resets: START + 7200 }] })]);
+    const at = (used: number) => data([agent('busy', { windows: [{ kind, used, resets: START + 7200 }, { kind: other, used: 0.1 }] })], { queue: queue(1) });
     assert.deepEqual(await push(t, 0, at(0.99)), []);
     assert.deepEqual(await push(t, 2, at(1)), [`🔴 Agent agent-a: ${words} usage at 100%, resets 10 Jan, 14:00 UTC.`]);
     assert.match(sent.at(-1)!, /\/checks$/);
@@ -223,17 +224,23 @@ for (const [kind, words] of [['5h', '5h'], ['7d', 'weekly']] as const) {
 
 test('a limited agent without a full window raises one alarm, with what its fullest window really says', async (t) => {
   const windows = [window5h(0.97), { kind: '7d', used: 0.4 }];
-  assert.deepEqual(await push(t, 0, data([agent('limited', { windows })])), ['🔴 Agent agent-a: limited, 5h window at 97%.']);
-  assert.deepEqual(await push(t, 2, data([agent('limited', { windows })])), []);
-  assert.deepEqual(await push(t, 4, data([agent('busy', { windows })])), ['🟢 Agent agent-a: no longer limited.']);
-  assert.deepEqual(await push(t, 6, data([agent('limited')])), ['🔴 Agent agent-a: limited.']);
-  assert.deepEqual(await push(t, 8, data([agent('busy')])), ['🟢 Agent agent-a: no longer limited.']);
-  const almost = [{ kind: '7d', used: 0.999, resets: START + 7200 }];
-  assert.deepEqual(await push(t, 10, data([agent('limited', { windows: almost })])), ['🔴 Agent agent-a: limited, weekly window at 99%, resets 10 Jan, 14:00 UTC.']);
+  assert.deepEqual(await push(t, 0, data([agent('limited', { windows })], { queue: queue(1) })), ['🔴 Agent agent-a: limited, 5h window at 97%.']);
+  assert.deepEqual(await push(t, 2, data([agent('limited', { windows })], { queue: queue(1) })), []);
+  assert.deepEqual(await push(t, 4, data([agent('busy', { windows })], { queue: queue(1) })), ['🟢 Agent agent-a: no longer limited.']);
+  assert.deepEqual((await push(t, 6, data([agent('limited')], { queue: queue(1) }))).sort(), [
+    '🔴 Agent agent-a: limited.',
+    '🔴 Agent agent-a: missing 5h and weekly usage windows.',
+  ]);
+  assert.deepEqual((await push(t, 8, data([agent('busy')], { queue: queue(1) }))).sort(), ['🟢 Agent agent-a: no longer limited.']);
+  const almost = [window5h(0.4), { kind: '7d', used: 0.999, resets: START + 7200 }];
+  assert.deepEqual((await push(t, 10, data([agent('limited', { windows: almost })], { queue: queue(1) }))).sort(), [
+    '🔴 Agent agent-a: limited, weekly window at 99%, resets 10 Jan, 14:00 UTC.',
+    '🟢 Agent agent-a: usage windows arriving again.',
+  ]);
 });
 
 test('each of two full windows has its own end, also while the other one keeps the agent limited', async (t) => {
-  const at = (state: string, used5h: number, used7d: number) => data([agent(state, { windows: [window5h(used5h), { kind: '7d', used: used7d }] })]);
+  const at = (state: string, used5h: number, used7d: number) => data([agent(state, { windows: [window5h(used5h), { kind: '7d', used: used7d }] })], { queue: queue(1) });
   assert.deepEqual((await push(t, 0, at('limited', 1, 1))).sort(), ['🔴 Agent agent-a: 5h usage at 100%.', '🔴 Agent agent-a: weekly usage at 100%.']);
   assert.deepEqual(await push(t, 2, at('limited', 0, 1)), ['🟢 Agent agent-a: 5h limit no longer reached.']);
   assert.deepEqual(await push(t, 4, at('limited', 0, 1)), []);
@@ -241,30 +248,54 @@ test('each of two full windows has its own end, also while the other one keeps t
   assert.deepEqual(await push(t, 8, at('busy', 0, 0.99)), ['🟢 Agent agent-a: weekly limit no longer reached.']);
 });
 
+test('missing usage windows raise one alarm per non-down agent and auto-resolve when back or down', async (t) => {
+  const only5h = data([agent('busy', { windows: [window5h(0.2)] })], { queue: queue(1) });
+  assert.deepEqual(await push(t, 0, only5h), ['🔴 Agent agent-a: missing weekly usage window.']);
+  assert.deepEqual(await push(t, 2, only5h), []);
+  assert.deepEqual(await push(t, 4, data([agent('busy', { windows: bothWindows() })], { queue: queue(1) })),
+    ['🟢 Agent agent-a: usage windows arriving again.']);
+  assert.deepEqual(await push(t, 6, data([agent('busy', { windows: [{ kind: '7d', used: 0.2 }] })], { queue: queue(1) })),
+    ['🔴 Agent agent-a: missing 5h usage window.']);
+  assert.deepEqual(await push(t, 8, data([agent('down', { windows: [] })], { queue: queue(1) })),
+    ['🟢 Agent agent-a: usage windows arriving again.']);
+  assert.deepEqual(await push(t, 10, data([agent('down', { windows: [] })], { queue: queue(1) })), []);
+});
+
+test('missing queue raises one alarm while any agent is not down and auto-resolves when back or all down', async (t) => {
+  assert.deepEqual(await push(t, 0, data([agent('busy', { windows: bothWindows() })])), ['🔴 Telemetry: queue data is missing.']);
+  assert.deepEqual(await push(t, 2, data([agent('busy', { windows: bothWindows() })])), []);
+  assert.deepEqual(await push(t, 4, data([agent('busy', { windows: bothWindows() })], { queue: queue(0) })),
+    ['🟢 Telemetry: queue data arriving again.']);
+  assert.deepEqual(await push(t, 6, data([agent('down', { windows: [] })])), [], 'all agents down without queue stays clean');
+  assert.deepEqual(await push(t, 8, data([])), [], 'no agents without queue stays clean');
+  assert.deepEqual(await push(t, 10, data([agent('idle', { windows: bothWindows() })])), ['🔴 Telemetry: queue data is missing.']);
+  assert.deepEqual(await push(t, 12, data([agent('down', { windows: [] })])), ['🟢 Telemetry: queue data arriving again.']);
+});
+
 test('an agent that is idle for 10 minutes while work is ready raises one alarm', async (t) => {
-  const idle = data([agent('idle'), agent('busy', { id: 'agent-b' })], { queue: queue(2) });
+  const idle = data([agent('idle', { windows: bothWindows() }), agent('busy', { id: 'agent-b', windows: bothWindows() })], { queue: queue(2) });
   // Without idleSince the time counts from the first push that said idle.
   assert.deepEqual(await push(t, 0, idle), []);
   assert.deepEqual(await push(t, 8, idle), []);
   assert.deepEqual(await push(t, 10, idle), ['🟠 Agent agent-a: idle for 10 min while work is ready (2).']);
   assert.deepEqual(await push(t, 12, idle), []);
-  assert.deepEqual(await push(t, 14, data([agent('down')], { queue: queue(2) })), [], 'down is not the end');
-  assert.deepEqual(await push(t, 16, data([agent('busy')], { queue: queue(2) })), ['🟢 Agent agent-a: no longer idle with work ready.']);
+  assert.deepEqual(await push(t, 14, data([agent('down', { windows: bothWindows() })], { queue: queue(2) })), [], 'down is not the end');
+  assert.deepEqual(await push(t, 16, data([agent('busy', { windows: bothWindows() })], { queue: queue(2) })), ['🟢 Agent agent-a: no longer idle with work ready.']);
   assert.deepEqual(await push(t, 18, idle), [], 'the time starts again');
   assert.deepEqual(await push(t, 28, idle), ['🟠 Agent agent-a: idle for 10 min while work is ready (2).']);
-  assert.deepEqual(await push(t, 30, data([agent('idle'), agent('busy', { id: 'agent-b' })], { queue: queue(0) })),
+  assert.deepEqual(await push(t, 30, data([agent('idle', { windows: bothWindows() }), agent('busy', { id: 'agent-b', windows: bothWindows() })], { queue: queue(0) })),
     ['🟢 Agent agent-a: no longer idle with work ready.']);
 });
 
 test('idleSince from the sender counts', async (t) => {
-  const at = (state: string, rest: Data = {}) => data([agent(state, rest), agent('busy', { id: 'agent-b' })], { queue: queue(1) });
+  const at = (state: string, rest: Data = {}) => data([agent(state, { windows: bothWindows(), ...rest }), agent('busy', { id: 'agent-b', windows: bothWindows() })], { queue: queue(1) });
   assert.deepEqual(await push(t, 0, at('busy')), []);
   assert.deepEqual(await push(t, 10, at('idle', { idleSince: START + 1 })), []);
   assert.deepEqual(await push(t, 12, at('idle', { idleSince: START + 120 })), ['🟠 Agent agent-a: idle for 10 min while work is ready (1).']);
 });
 
 test('the 10 minutes of an idle agent start when work is ready', async (t) => {
-  const at = (ready: number) => data([agent('idle', { idleSince: START - 3 * 3600 }), agent('busy', { id: 'agent-b' })], { queue: queue(ready) });
+  const at = (ready: number) => data([agent('idle', { idleSince: START - 3 * 3600, windows: bothWindows() }), agent('busy', { id: 'agent-b', windows: bothWindows() })], { queue: queue(ready) });
   assert.deepEqual(await push(t, 0, at(0)), []);
   assert.deepEqual(await push(t, 20, at(1)), []);
   assert.deepEqual(await push(t, 28, at(2)), []);
@@ -275,7 +306,7 @@ test('the 10 minutes of an idle agent start when work is ready', async (t) => {
 });
 
 test('the 10 minutes of all agents start when nothing is ready any more', async (t) => {
-  const at = (ready: number) => data([agent('idle', { idleSince: START - 3600 })], { queue: queue(ready) });
+  const at = (ready: number) => data([agent('idle', { idleSince: START - 3600, windows: bothWindows() })], { queue: queue(ready) });
   assert.deepEqual(await push(t, 0, at(1)), []);
   assert.deepEqual(await push(t, 2, at(0)), []);
   assert.deepEqual(await push(t, 10, at(0)), []);
@@ -287,11 +318,11 @@ for (const [what, blocked, words] of [
   ['the queue is empty', 0, '🟠 All agents are idle and the queue is empty.'],
 ] as const) {
   test(`one alarm when all agents are idle and ${what}`, async (t) => {
-    const all = data([agent('idle'), agent('idle', { id: 'agent-b' })], { queue: queue(0, blocked) });
+    const all = data([agent('idle', { windows: bothWindows() }), agent('idle', { id: 'agent-b', windows: bothWindows() })], { queue: queue(0, blocked) });
     assert.deepEqual(await push(t, 0, all), []);
     assert.deepEqual(await push(t, 10, all), [words]);
     assert.deepEqual(await push(t, 12, all), []);
-    assert.deepEqual(await push(t, 14, data([agent('busy'), agent('idle', { id: 'agent-b' })], { queue: queue(0, blocked) })),
+    assert.deepEqual(await push(t, 14, data([agent('busy', { windows: bothWindows() }), agent('idle', { id: 'agent-b', windows: bothWindows() })], { queue: queue(0, blocked) })),
       ['🟢 No longer all agents idle with nothing ready.']);
     assert.deepEqual(await push(t, 16, all), []);
   });
@@ -306,7 +337,7 @@ test('a health item that is down raises one alarm until it is back', async (t) =
 });
 
 test('telemetry that stops raises one alarm, and holds the other alarms until it arrives again', async (t) => {
-  const full = data([agent('busy', { windows: [window5h(1)] })]);
+  const full = data([agent('busy', { windows: bothWindows(1, 0.2) })], { queue: queue(1) });
   assert.deepEqual(await round(t, 0), [], 'nothing was ever sent');
   assert.equal((await push(t, 2, full)).length, 1);
   assert.deepEqual(await round(t, 32), []);
@@ -322,9 +353,9 @@ test('stale telemetry raises no new alarm about agents', async (t) => {
 
 test('an alarm that was not accepted is sent again', async (t) => {
   accepts = false;
-  assert.deepEqual(await push(t, 0, data([agent('limited')])), []);
+  assert.deepEqual(await push(t, 0, data([agent('limited', { windows: bothWindows() })], { queue: queue(1) })), []);
   accepts = true;
-  assert.deepEqual(await round(t, 2), ['🔴 Agent agent-a: limited.']);
+  assert.deepEqual(await round(t, 2), ['🔴 Agent agent-a: limited, weekly window at 20%.']);
 });
 
 test('a database without the table for telemetry still gets its news out', async (t) => {

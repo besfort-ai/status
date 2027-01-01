@@ -182,8 +182,9 @@ test('the tiles say what is missing in telemetry that did arrive', () => {
 });
 
 test('work that is ready counts before work that is blocked', () => {
+  const full = [{ kind: '5h' as const, used: 0.1 }, { kind: '7d' as const, used: 0.2 }];
   const at = (ready: number, blocked: number) => page(sent({
-    agents: [{ id: 'agent-a', state: 'idle', windows: [] }], queue: { ready, inProgress: 0, inReview: 0, blocked, open: ready + blocked },
+    agents: [{ id: 'agent-a', state: 'idle', windows: full }], queue: { ready, inProgress: 0, inReview: 0, blocked, open: ready + blocked },
   }));
   assert.deepEqual(notes(at(2, 1)), [['warn', 'queue', 'An agent is idle while 2 are ready']]);
   assert.match(at(2, 1), /<li class="kpi"><h2>Queue<\/h2>/);
@@ -192,7 +193,8 @@ test('work that is ready counts before work that is blocked', () => {
 });
 
 test('the overview tells an idle agent with work ready from an empty queue', () => {
-  const agent = (id: string, state: 'busy' | 'idle') => ({ id, state, windows: [] });
+  const full = [{ kind: '5h' as const, used: 0.1 }, { kind: '7d' as const, used: 0.2 }];
+  const agent = (id: string, state: 'busy' | 'idle') => ({ id, state, windows: full });
   const queue = (ready: number) => ({ ready, inProgress: 0, inReview: 0, blocked: 0, open: ready });
   const both = [agent('agent-a', 'busy'), agent('agent-b', 'idle')];
   const idle = [agent('agent-a', 'idle'), agent('agent-b', 'idle')];
@@ -204,9 +206,28 @@ test('the overview tells an idle agent with work ready from an empty queue', () 
   assert.match(empty, /<li class="kpi warn"><h2>Queue<\/h2>/);
 });
 
+test('the overview warns when a non-down agent is missing a usage window or queue telemetry is missing', () => {
+  const both = [{ kind: '5h' as const, used: 0.1 }, { kind: '7d' as const, used: 0.2 }];
+  const missing5h = page(sent({ agents: [{ id: 'agent-a', state: 'busy', windows: [{ kind: '7d', used: 0.2 }] }] }));
+  assert.deepEqual(notes(missing5h), [['warn', 'quotas', 'agent-a: missing 5h usage window']]);
+  const missing7d = page(sent({ agents: [{ id: 'agent-a', state: 'busy', windows: [{ kind: '5h', used: 0.1 }] }] }));
+  assert.deepEqual(notes(missing7d), [['warn', 'quotas', 'agent-a: missing weekly usage window']]);
+  const missingBoth = page(sent({ agents: [{ id: 'agent-a', state: 'busy', windows: [] }] }));
+  assert.deepEqual(notes(missingBoth), [['warn', 'quotas', 'agent-a: missing 5h and weekly usage windows']]);
+
+  const noQueue = page(sent({ agents: [{ id: 'agent-a', state: 'busy', windows: both }], queue: undefined }));
+  assert.deepEqual(notes(noQueue), [['warn', 'queue', 'Queue telemetry is missing']]);
+  const allDownNoQueue = page(sent({ agents: [{ id: 'agent-a', state: 'down', windows: [] }], queue: undefined }));
+  assert.deepEqual(notes(allDownNoQueue), [['bad', 'quotas', 'agent-a is down']]);
+  const noAgentsNoQueue = page({ received: NOW - 60, agents: [], health: [] });
+  assert.deepEqual(notes(noAgentsNoQueue), []);
+  const staleNoQueue = page({ received: NOW - 31 * 60, agents: [{ id: 'agent-a', state: 'busy', windows: [] }], health: [] });
+  assert.deepEqual(notes(staleNoQueue), [['warn', 'quotas', 'No telemetry since 11:29']]);
+});
+
 test('the overview puts the worst first and ends with the latest alarm', () => {
   const html = page(sent({
-    agents: [{ id: 'agent-a', state: 'limited', windows: [] }],
+    agents: [{ id: 'agent-a', state: 'limited', windows: [{ kind: '5h', used: 0.1 }, { kind: '7d', used: 0.2 }] }],
     health: [
       { id: 'sync', group: 'sync', name: 'Mirror', state: 'warn' },
       { id: 'db', group: 'infra', name: 'Database', state: 'down' },
