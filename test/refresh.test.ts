@@ -45,6 +45,8 @@ function start(main: Element, fresh: Element, post: () => Promise<Response> = as
   const events: { type: string; detail?: { state?: string } }[] = [];
   /** What the script asked for, with the method and the address. */
   const requests: string[] = [];
+  /** The addresses the script put into the bar at the top of the browser. */
+  const addresses: string[] = [];
 
   runInNewContext(readFileSync(`${import.meta.dirname}/../public/checks.js`, 'utf8'), {
     document: {
@@ -67,10 +69,10 @@ function start(main: Element, fresh: Element, post: () => Promise<Response> = as
       return method === 'POST' ? post() : new Response('');
     },
     location: { pathname: '/checks', search: '' },
-    history: { replaceState: () => undefined },
+    history: { replaceState: (_state: unknown, _title: string, url: string) => addresses.push(url) },
   });
   Object.assign(main, { querySelector: (selector: string) => ({ 'form button': button, '#test': line })[selector] });
-  return { listeners, button, line, events, requests };
+  return { listeners, button, line, events, requests, addresses };
 }
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
@@ -89,6 +91,13 @@ test('a list that was opened stays open when the page brings its results up to d
   assert.equal(main.childNodes[0], opened);
   assert.equal(opened.childNodes.length, 2);
   assert.equal(opened.hasAttribute('open'), true);
+});
+
+test('Show more keeps the view with the messages in the address, so it is open again after a reload', () => {
+  const { listeners, addresses } = start(new Element('MAIN'), new Element('MAIN'));
+  const link = { pathname: '/checks', search: '?messages=all', hash: '#messages' };
+  listeners.click!({ target: { closest: () => link }, button: 0, preventDefault: () => undefined });
+  assert.deepEqual(addresses, ['/checks?messages=all#tab-alerts']);
 });
 
 const telegram = (accepted: boolean) => ({ name: 'Telegram', accepted });

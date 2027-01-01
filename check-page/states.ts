@@ -1,4 +1,5 @@
 // Made-up results, one set for each state of the pages.
+import type { Agent, Sent } from '../src/telemetry.ts';
 import { expiries, maintenance, notes, services, type Service } from '../src/config.ts';
 import type { Env } from '../src/index.ts';
 import { database } from '../test/d1.ts';
@@ -61,6 +62,27 @@ async function start(list: Service[], { ago = 60, down = [] as string[] } = {}) 
   ]);
 }
 
+/** Stores what a program would have sent about its agents, `ago` seconds ago. */
+async function telemetry(sent: Sent, ago = 60) {
+  await env.DB.prepare('INSERT INTO extras VALUES (?1, ?2)').bind('telemetry', JSON.stringify({ received: now() - ago, ...sent })).run();
+}
+
+const windows = (short: number, week: number): Agent['windows'] => [
+  { kind: '5h', used: short, resets: now() + 6150 }, { kind: '7d', used: week, resets: now() + 3 * DAY + 4000 },
+];
+const healthy: Sent['health'] = [
+  { id: 'db', group: 'infra', name: 'Database', state: 'ok', ageSec: 40 },
+  { id: 'pool', group: 'pool', name: 'Worker pool', state: 'ok' },
+  { id: 'mirror', group: 'sync', name: 'Mirror sync', state: 'ok' },
+  { id: 'runner-a', group: 'runner', name: 'Runner A', state: 'ok' },
+];
+const green = (): Sent => ({
+  agents: [{ id: 'agent-a', state: 'busy', windows: windows(0.34, 0.41) }, { id: 'agent-b', state: 'idle', windows: windows(0.1, 0.62) }],
+  health: healthy,
+  queue: { ready: 2, inProgress: 1, inReview: 1, blocked: 0, open: 4, failureRate24h: 0.04 },
+  ci: { minutesUsed: 420, minutesLimit: 2000, resetsAt: now() + 9 * DAY, runnersOnline: 2, runnersBusy: 1, queuedJobs: 0 },
+});
+
 /** Each state with the heading of the public page and of the page with all checks. */
 export const states: { name: string; public: string; checks: string; path?: string; set(): Promise<void> }[] = [
   { name: 'all fine', public: 'All systems operational', checks: 'All systems operational', set: () => start(two) },
@@ -93,6 +115,14 @@ export const states: { name: string; public: string; checks: string; path?: stri
       })));
       notes.push({ at: stamp(now() - 600), services: ['notifications', 'api', 'documents'], text: 'We are looking into it.' });
       maintenance.push({ from: stamp(now() + DAY), to: stamp(now() + DAY + HOUR), services: six.map(({ id }) => id), text: 'A new version.' });
+      // Names as long as they can be, without a space.
+      const long = 'abcdefghijklmnopqrstuvwxyz_0123456789_ab';
+      await telemetry({
+        agents: [{ id: long, state: 'down', windows: windows(1, 0.8) }],
+        health: [{ id: long, group: 'infra', name: long, state: 'down', detail: long + long }],
+        queue: { ready: 12345, inProgress: 12345, inReview: 12345, blocked: 12345, open: 12345 },
+        ci: { minutesUsed: 123456, minutesLimit: 123456, runnersOnline: 100, runnersBusy: 100, queuedJobs: 100 },
+      });
     },
   },
   {
@@ -101,6 +131,50 @@ export const states: { name: string; public: string; checks: string; path?: stri
     async set() {
       await start(six, { down: ['notifications'] });
       notes.push({ at: stamp(now() - 600), services: ['notifications'], text: 'We are looking into it.' });
+    },
+  },
+  {
+    name: 'all green', public: 'All systems operational', checks: 'All systems operational',
+    async set() {
+      await start(two);
+      await env.DB.prepare('DELETE FROM extras').run();
+      await telemetry(green());
+    },
+  },
+  {
+    name: 'degraded pool and hot quota', public: 'All systems operational', checks: 'All systems operational',
+    async set() {
+      await start(two);
+      await telemetry({
+        ...green(),
+        agents: [{ id: 'agent-a', state: 'limited', windows: windows(1, 0.83) }, { id: 'agent-b', state: 'busy', windows: windows(0.55, 0.3) }],
+        health: [{ id: 'pool', group: 'pool', name: 'Worker pool', state: 'warn', detail: 'One worker is slow to answer' }, { id: 'db', group: 'infra', name: 'Database', state: 'down' }],
+      });
+    },
+  },
+  {
+    name: 'all blocked and idle', public: 'All systems operational', checks: 'All systems operational',
+    async set() {
+      await start(two);
+      await telemetry({
+        ...green(),
+        agents: ['agent-a', 'agent-b', 'agent-c'].map((id) => ({ id, state: 'idle', windows: windows(0.2, 0.5) })),
+        queue: { ready: 0, inProgress: 0, inReview: 0, blocked: 4, open: 4 },
+      });
+    },
+  },
+  {
+    name: 'all agents down', public: 'All systems operational', checks: 'All systems operational',
+    async set() {
+      await start(two);
+      await telemetry({ agents: ['agent-a', 'agent-b'].map((id) => ({ id, state: 'down', windows: windows(0.9, 0.5) })), health: healthy });
+    },
+  },
+  {
+    name: 'stale telemetry', public: 'All systems operational', checks: 'All systems operational',
+    async set() {
+      await start(two);
+      await telemetry(green(), 2 * HOUR);
     },
   },
 ];

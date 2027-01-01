@@ -181,6 +181,26 @@ test('a payload with a mistake is refused, and what was stored stays', async (t)
   assert.equal((await post(JSON.stringify(data()) + ' '.repeat(9000))).status, 204, 'more than 8 KB is fine');
 });
 
+test('a stored row that is not valid is replaced by the next payload', async (t) => {
+  for (const body of ['{', JSON.stringify({ received: START, agents: [{ id: 'agent-a', state: 'sleeping', windows: [] }], health: [] })]) {
+    await env.DB.prepare("INSERT OR REPLACE INTO extras (name, body) VALUES ('telemetry', ?)").bind(body).all();
+    assert.equal(await shown(), null);
+    await send(t, 0, data([agent('idle')], { queue: queue(1) }));
+    const telemetry = await shown();
+    assert.deepEqual([telemetry.agents[0].state, telemetry.agents[0].idleSince, telemetry.queue.ready], ['idle', '2027-01-10T12:00:00.000Z', 1]);
+  }
+});
+
+test('a payload is not stored when the row before it can’t be read from the database', async (t) => {
+  await send(t, 0, data([agent('idle')]));
+  const before = await shown();
+  const { DB } = env;
+  env.DB = troubled(DB, ([text]) => (text!.startsWith('SELECT body FROM extras') ? 'fails' : undefined)).db;
+  assert.equal((await post(JSON.stringify(data([agent('busy')])))).status, 503);
+  env.DB = DB;
+  assert.deepEqual(await shown(), before);
+});
+
 function agentsOf(state: string) {
   return data([agent(state)]);
 }
@@ -311,6 +331,27 @@ test('a database without the table for telemetry still gets its news out', async
   await env.DB.prepare('DROP TABLE extras').run();
   await env.DB.prepare("INSERT INTO outages (service, started, reason) VALUES ('website', ?, 'No answer')").bind(START - 60).all();
   assert.deepEqual(await round(t, 0), ['🟢 Website: back after 1 min.']);
+});
+
+test('the page with all checks tells telemetry and numbers that can’t be read from none', async (t) => {
+  const unread = async () => {
+    const response = await signedIn('/checks');
+    assert.equal(response.status, 200);
+    return [...(await response.text()).matchAll(/<a href="#tab-quotas">([^<]* can’t be read)<\/a>/g)].map(([, text]) => text);
+  };
+  const both = ['The telemetry can’t be read', 'Your numbers can’t be read'];
+  assert.deepEqual(await unread(), [], 'nothing was ever sent');
+  await send(t, 0, data());
+  assert.deepEqual(await unread(), [], 'it can be read');
+
+  const working = env.DB;
+  env.DB = troubled(working, ([text]) => (/FROM extras.*(telemetry|numbers)/s.test(text!) ? 'fails' : undefined)).db;
+  assert.deepEqual(await unread(), both, 'the database fails');
+  env.DB = working;
+  for (const name of ['telemetry', 'numbers']) await env.DB.prepare('INSERT OR REPLACE INTO extras VALUES (?, ?)').bind(name, '[').all();
+  assert.deepEqual(await unread(), both, 'the rows hold something else');
+  await env.DB.prepare('DROP TABLE extras').run();
+  assert.deepEqual(await unread(), [], 'a database from before the table has neither');
 });
 
 test('a round needs one request for telemetry while nothing changes', async (t) => {

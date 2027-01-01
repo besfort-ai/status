@@ -32,6 +32,7 @@ const faults: [string, string, RegExp][] = [
   ['a script that throws', '<script>throw new Error("Thrown")</script>', /^Script: Thrown/],
   ['text cut off by its box', '<p style="width:60px;overflow:hidden;white-space:nowrap">A long line of text</p>', /^Cut off: "A long line/],
   ['text cut off in a list that opens', '<details><summary>More</summary><p style="height:4px;overflow:hidden">Hidden line</p></details>', /^Cut off: "Hidden line/],
+  ['text cut off by a box that scrolls sideways and is no strip of tabs', '<div style="width:60px;overflow-x:auto;white-space:nowrap">A long line of text</div>', /^Cut off: "A long line/],
   ['text outside the window', '<p style="position:relative;left:-40px">Left of the page</p>', /^Cut off: "Left of/],
   ['low contrast', '<p style="color:#bbb">Pale</p>', /^Accessibility: text_contrast_sufficient/],
   ['targets that are too small and too close (WCAG 2.2)', '<a href="#a" style="display:inline-block;width:8px;height:8px;overflow:hidden" aria-label="a"></a><a href="#b" style="display:inline-block;width:8px;height:8px" aria-label="b"></a>', /Accessibility: target_spacing_sufficient/],

@@ -1,5 +1,5 @@
 import { bodyOf, isTime, OLD, parse } from './numbers.ts';
-import { saveTelemetry, telemetryRow, type Outage } from './store.ts';
+import { saveTelemetry, sentRow, type Outage } from './store.ts';
 import { time } from './words.ts';
 
 export type Kind = '5h' | '7d';
@@ -65,7 +65,7 @@ const isSent: Test = shape({
   ci: shape({}, { minutesUsed: amount, minutesLimit: amount, resetsAt: isTime, runnersOnline: count, runnersBusy: count, queuedJobs: count }),
 });
 
-/** A stored row, or undefined when it can't be read. */
+/** A stored row, or undefined when there is none or it is not valid. */
 function stored(body: string | undefined): Telemetry | undefined {
   const row = parse(body ?? '');
   if (typeof row !== 'object' || row === null) return undefined;
@@ -74,7 +74,13 @@ function stored(body: string | undefined): Telemetry | undefined {
   return { received, ...(isTime(queueSince) && { queueSince }), ...sent as unknown as Sent };
 }
 
-export const readTelemetry = async (db: D1Database) => stored(await telemetryRow(db));
+/** The newest telemetry, or undefined when there is none. Fails when it can't be read. */
+export async function readTelemetry(db: D1Database): Promise<Telemetry | undefined> {
+  const body = await sentRow(db, 'telemetry');
+  const telemetry = stored(body);
+  if (body !== undefined && !telemetry) throw new Error('The stored telemetry is not valid');
+  return telemetry;
+}
 
 /**
  * Stores what the request holds in place of what was there before. A payload with a mistake changes nothing.
@@ -88,7 +94,8 @@ export async function receiveTelemetry(request: Request, db: D1Database): Promis
   if (!isSent(sent)) return new Response('This is not a valid telemetry payload, see docs/setup.md.', { status: 400 });
   const { agents, ...rest } = sent as Sent;
   const received = Math.floor(Date.now() / 1000);
-  const last = await readTelemetry(db);
+  // A row that is not valid counts as none, so that this payload can replace it.
+  const last = stored(await sentRow(db, 'telemetry'));
   const before = last && received - last.received <= OLD ? last : undefined;
   const since = (agent: Agent) => {
     const same = before?.agents.find(({ id, state }) => id === agent.id && state === 'idle');

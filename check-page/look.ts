@@ -35,11 +35,14 @@ export async function look(page: Page): Promise<string[]> {
       y: box.top < frame.top - 1 || box.bottom > frame.bottom + 1,
     });
     const cut = (box: DOMRect, from: Element) => {
-      if (box.left < -1 || box.right > width + 1) return true;
+      // The strip of tabs scrolls sideways on purpose, so what is beside it can be reached. Only up and down counts there.
+      const strip = from.closest('[role="tablist"]');
+      const sideways = !!strip && getComputedStyle(strip).overflowX === 'auto';
+      if (!sideways && (box.left < -1 || box.right > width + 1)) return true;
       for (let element: Element | null = from; element && element !== document.body; element = element.parentElement) {
         const { overflowX, overflowY } = getComputedStyle(element);
         const out = outside(box, element.getBoundingClientRect());
-        if ((out.x && overflowX !== 'visible') || (out.y && overflowY !== 'visible')) return true;
+        if ((out.x && overflowX !== 'visible' && element !== strip) || (out.y && overflowY !== 'visible')) return true;
       }
       return false;
     };

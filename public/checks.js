@@ -69,6 +69,68 @@
     old.slice(at).forEach((node) => node.remove());
   }
 
+  // The views. Without scripts they all stand below each other, and the links at the top jump to them.
+  const tabs = document.querySelector('.tabs');
+  const named = (hash) => hash === '#messages' ? 'alerts' : /^#tab-(overview|health|quotas|queue|alerts)$/.exec(hash ?? '')?.[1];
+  let view = named(location.hash) ?? 'overview';
+
+  function select() {
+    if (!tabs) return;
+    tabs.setAttribute('role', 'tablist');
+    tabs.setAttribute('aria-label', 'Views');
+    for (const tab of tabs.querySelectorAll('a')) {
+      const id = tab.getAttribute('href').slice(5);
+      const panel = document.getElementById(`tab-${id}`);
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-selected', String(id === view));
+      tab.setAttribute('aria-controls', `tab-${id}`);
+      tab.setAttribute('tabindex', id === view ? '0' : '-1');
+      panel.setAttribute('role', 'tabpanel');
+      panel.setAttribute('aria-labelledby', `link-${id}`);
+      panel.hidden = id !== view;
+    }
+  }
+
+  function choose(id, focus) {
+    view = id;
+    history.replaceState(history.state, '', `${location.pathname}${location.search}#tab-${id}`);
+    select();
+    if (focus) document.getElementById(`link-${id}`).focus({ preventScroll: true });
+    reveal();
+  }
+
+  /** Scrolls the strip of tabs sideways until the chosen one is in it. The page stays where it is. */
+  function reveal() {
+    const tab = document.getElementById(`link-${view}`);
+    const left = tab.offsetLeft - tabs.offsetLeft;
+    tabs.scrollLeft = Math.max(Math.min(tabs.scrollLeft, left), left + tab.offsetWidth - tabs.clientWidth);
+  }
+
+  if (tabs) {
+    select();
+    reveal();
+    addEventListener('hashchange', () => {
+      view = named(location.hash) ?? view;
+      select();
+      reveal();
+    });
+    main.addEventListener('click', (event) => {
+      const id = named(event.target.closest?.('a[href^="#tab-"]')?.getAttribute('href'));
+      if (!id || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      choose(id, true);
+    });
+    tabs.addEventListener('keydown', (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const all = [...tabs.querySelectorAll('a')];
+      const at = all.indexOf(event.target);
+      const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: all.length - 1, ' ': at }[event.key];
+      if (at < 0 || to === undefined) return;
+      event.preventDefault();
+      choose(all[(to + all.length) % all.length].getAttribute('href').slice(5), true);
+    });
+  }
+
   const write = (element, text) => {
     element.textContent = text;
     claim(element);
@@ -93,6 +155,8 @@
     sync(header, page.querySelector('header'));
     main.classList.remove('old');
     syncChildren(main, page.querySelector('main'));
+    // What the server sends has no view chosen, so the choice is put back at once.
+    select();
     showTest();
     const results = page.querySelector('#results');
     if (results) tell('update', JSON.parse(results.textContent));
@@ -175,7 +239,8 @@
     const link = event.target.closest?.('#messages a');
     if (!link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    history.replaceState(history.state, '', link.pathname + link.search);
+    // The messages are in this view. With it in the address, it is open again when the page loads again.
+    history.replaceState(history.state, '', `${link.pathname}${link.search}#tab-alerts`);
     load({ asked: true });
   });
 

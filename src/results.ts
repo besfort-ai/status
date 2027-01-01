@@ -77,12 +77,12 @@ export function results({ history, messages, usage, numbers, telemetry, expiries
     usage: usage ? {
       items: usage.items?.map(({ id, name, used, free, bytes }) => ({ id, name, used, free, unit: bytes ? 'bytes' : 'count' })) ?? null,
     } : null,
-    /** The list you sent. Null without one. */
+    /** The list you sent. Null without one or when it can't be read. */
     numbers: numbers ? {
       received: iso(numbers.received),
       items: numbers.items.map(({ name, used, resets }) => ({ name, used, resets: resets === undefined ? null : iso(resets) })),
     } : null,
-    /** What was last sent about agents, their health, the queue and CI. Null without it. */
+    /** What was last sent about agents, their health, the queue and CI. Null without it or when it can't be read. */
     telemetry: telemetry ? telemetryData(telemetry, now) : null,
   };
 }
