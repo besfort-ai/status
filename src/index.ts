@@ -12,8 +12,8 @@ import { isMuted, readHeartbeat, readMutes, receiveHeartbeat, setMute, silenced,
 import { plannedAt } from './planned.ts';
 import { results } from './results.ts';
 import { status, unknownStatus } from './status.ts';
-import { alarmChanges, isTelemetry, readTelemetry, receiveTelemetry } from './telemetry.ts';
-import { cleanUp, DAY, endAtMaintenance, extra, hasExtra, HOUR, inTime, mark, markTold, messages, note, read, save, statesSince, untold, writeAlerts, type Outage, type Source } from './store.ts';
+import { readTelemetry, receiveTelemetry } from './telemetry.ts';
+import { cleanUp, DAY, endAtMaintenance, extra, hasExtra, HOUR, inTime, mark, markTold, messages, note, read, save, statesSince, untold, type Outage, type Source } from './store.ts';
 import { themeHash } from './theme.ts';
 import { alarms, isUsage, UNREAD, usage, type UsageEnv } from './usage.ts';
 import { outcome, told, waits, waysOf, type Note, type Way, type WaysEnv } from './ways.ts';
@@ -198,13 +198,11 @@ async function tellNews(env: Env, found: Outage[], all: Service[], now: number, 
   };
 
   // Each way has its own list, so one that accepts nothing doesn't hold up another. Mostly the lists are the same,
-  // and then it is one message. What doesn't fit into it goes out with the next round. Alarms about telemetry can be
-  // many at once, so what else there is comes before them.
-  const sorted = [...found].sort((a, b) => Number(isTelemetry(a)) - Number(isTelemetry(b)));
+  // and then it is one message. What doesn't fit into it goes out with the next round.
   const known: [Way, Outage][] = [];
   const lists = new Map<string, { fresh: Outage[]; ways: Way[] }>();
   for (const way of ways) {
-    const news = sorted.filter((outage) => isNews(way, outage));
+    const news = found.filter((outage) => isNews(way, outage));
     known.push(...news.filter((outage) => toldLately(way, outage)).map((outage): [Way, Outage] => [way, outage]));
     const fresh = news.filter((outage) => !toldLately(way, outage)).slice(0, LINES);
     if (!fresh.length) continue;
@@ -280,16 +278,6 @@ export async function run(env: Env, now: number, pause?: number): Promise<void> 
     try {
       await twice(() => env.DB.batch(expiryWarnings(env.DB, known, now)), pause);
       if (newExpiry) refresh = true;
-    } catch (error) {
-      console.error('Not written down', error);
-      writeFailed = true;
-    }
-  }
-  const changed = found && alarmChanges(found.telemetry, found.heartbeat, found.open, now);
-  if (changed) {
-    try {
-      await twice(() => writeAlerts(env.DB, changed.over, changed.due, now), pause);
-      refresh = true;
     } catch (error) {
       console.error('Not written down', error);
       writeFailed = true;

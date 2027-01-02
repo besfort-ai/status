@@ -4,7 +4,7 @@ import { bars, escape, layout, pill, recent, STALE, stateOf, sum, uptime, type S
 import { inPercent, OLD, type Item, type Numbers } from './numbers.ts';
 import type { History, Kind, Message, Outage, Slot, Source } from './store.ts';
 import { isMuted, MUTED, QUIET, type Mutes } from './ops.ts';
-import { CI, HEARTBEAT, isTelemetry, type Telemetry } from './telemetry.ts';
+import { isTelemetry, type Telemetry } from './telemetry.ts';
 import { consoleParts, meter } from './console.ts';
 import { amount, isUsage, percentUsed, share, type Usage } from './usage.ts';
 import { waits, WAYS, waysOf, type Way } from './ways.ts';
@@ -173,13 +173,12 @@ export function checksPage({ history, messages, ways = waysOf({}), all, usage, n
       : !beatState ? card('Relay heartbeat', badge('warn', 'Waiting'), 'No heartbeat yet.')
       : card('Relay heartbeat', badge(beatState, beatState === 'ok' ? 'OK' : 'Down'), `Last one ${ago(heartbeat!)}`)}</ul></section>`;
 
-  // What can be snoozed or muted: the checks, the alarms from above, and whatever else is wrong or muted now.
-  const targets = new Map<string, string>([
-    ...services.map(({ id, name }): [string, string] => [id, name]),
-    [HEARTBEAT, 'Relay heartbeat'], [CI.minutes, 'CI minutes'], [CI.runners, 'Self-hosted runners'], [CI.failures, 'Job failure rate'],
-  ]);
-  for (const { service, ended, reason } of history.outages) if (ended === null && !targets.has(service)) targets.set(service, reason);
-  for (const id of Object.keys(mutes)) if (isMuted(mutes, id, now) && !targets.has(id)) targets.set(id, id);
+  // What can be snoozed or muted: the checks, and whatever else sends messages and is wrong or muted now.
+  const targets = new Map(services.map(({ id, name }): [string, string] => [id, name]));
+  for (const { service, ended, reason } of history.outages) {
+    if (ended === null && !targets.has(service) && !isTelemetry({ service })) targets.set(service, reason);
+  }
+  for (const id of Object.keys(mutes)) if (isMuted(mutes, id, now) && !targets.has(id) && !isTelemetry({ service: id })) targets.set(id, id);
   const button = (action: string, label: string) => `<button name="action" value="${action}">${label}</button>`;
   const control = ([id, label]: [string, string]) => {
     const muted = isMuted(mutes, id, now);
