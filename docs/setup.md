@@ -302,34 +302,15 @@ Both are only on `/checks` and in your messages, never on the public page.
 
 When your Relay is a systemd system service on Linux, the files in [`heartbeat/`](../heartbeat) send the request every 4 minutes, and only while that service is active. The machine needs `curl`. The key also lets its holder send numbers, telemetry and expiry dates, so put it only on a machine you trust with that.
 
-1. Copy the folder `heartbeat/` and your key file `.status-numbers` to the machine of the Relay, and run the next steps in the folder that has both.
-2. Install the script and give the key to a user of its own, which alone can read it:
+The key is the `NUMBERS_KEY` of your status page. When it is set, one command on the machine of the Relay installs the sender. Run it in a copy of this repo, with your address and the name of the Relay's service:
 
-   ```sh
-   sudo useradd --system --no-create-home --shell /usr/sbin/nologin status-heartbeat
-   sudo install -m 755 heartbeat/heartbeat.sh /usr/local/bin/status-heartbeat
-   sudo install -d /etc/status-heartbeat
-   sudo install -o status-heartbeat -m 400 .status-numbers /etc/status-heartbeat/key
-   ```
+```sh
+sudo heartbeat/install.sh https://status.example.com relay.service
+```
 
-   Then delete the copy of `.status-numbers` that you made in step 1. Keep the file if it is the original, for example because this machine also sends your numbers or telemetry.
+It asks for the key. Paste the part after `Bearer ` from your file `.status-numbers`. What you paste is not shown, and it doesn't get into the history of your shell. The key goes into `/etc/status-heartbeat/key`, which only the user `status-heartbeat` can read, apart from root. The command creates that user, writes your address and the service name to `/etc/status-heartbeat/env`, sends once and switches on the timer.
 
-3. Write your address and the name of the Relay's service into `/etc/status-heartbeat/env`:
-
-   ```sh
-   STATUS_ADDRESS=https://status.example.com
-   RELAY_UNIT=relay.service
-   ```
-
-4. Switch it on:
-
-   ```sh
-   sudo install -m 644 heartbeat/status-heartbeat.service heartbeat/status-heartbeat.timer /etc/systemd/system/
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now status-heartbeat.timer
-   ```
-
-5. Run `sudo systemctl start status-heartbeat.service` and look at `journalctl -u status-heartbeat.service`. Then `/checks` shows when the last heartbeat arrived. While the Relay is stopped, the log says so and nothing is sent. A service name that systemd doesn't know is an error there.
+When the first run fails, the timer is off: look at `journalctl -u status-heartbeat.service` and run the command again. Running it again is also how you change the address, the service name or the key. It switches the timer off, replaces all three, and switches the timer on again only after a run with the new ones worked. While the Relay is stopped, the log says so and nothing is sent. A service name that systemd doesn't know is an error there. After the first heartbeat, `/checks` shows when the last one arrived.
 
 To stop sending, run `sudo systemctl disable --now status-heartbeat.timer`.
 
