@@ -1,6 +1,6 @@
 import type { Expiry } from './config.ts';
 import { bodyOf, isTime, parse } from './numbers.ts';
-import { DAY, HOUR, saveExpiries, sentRow, type Outage } from './store.ts';
+import { DAY, HOUR, saveRow, sentRow, type Outage } from './store.ts';
 import { fullDay } from './words.ts';
 
 export interface Expiries {
@@ -48,7 +48,7 @@ export async function receiveExpiries(request: Request, db: D1Database): Promise
   if (!isExpiryList(items)) {
     return new Response(`This is not a JSON list of up to ${MOST} entries, each with what (1 to 100 characters) and on (YYYY-MM-DD).`, { status: 400 });
   }
-  await saveExpiries(db, JSON.stringify({ received: Math.floor(Date.now() / 1000), items } satisfies Expiries));
+  await saveRow(db, 'expiries', JSON.stringify({ received: Math.floor(Date.now() / 1000), items } satisfies Expiries));
   return new Response(null, { status: 204 });
 }
 

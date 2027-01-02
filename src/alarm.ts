@@ -27,9 +27,9 @@ export function message(outages: Outage[], services: Service[], now: number): st
 }
 
 /** The message for when the database fails. */
-export const databaseDown = (down: string[]) =>
+export const databaseDown = (down: string[], mutedDown: boolean) =>
   [
     '🔴 Database: not working. Messages about outages can be missing until it works again. This one repeats about every hour until then.',
-    down.length ? `Down in this check: ${down.join(', ')}.` : 'No outage found in this check.',
+    down.length ? `Down in this check: ${down.join(', ')}.` : `No outage found in this check${mutedDown ? ', apart from what is muted' : ''}.`,
     address,
   ].join('\n');

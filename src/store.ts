@@ -114,6 +114,9 @@ export interface Untold {
   /** The stored expiry dates, if any, and the ids of its open warnings. */
   expiries: string | undefined;
   openExpiries: string[];
+  /** The stored Relay heartbeat and list of muted alarms, if any. */
+  heartbeat: string | undefined;
+  mutes: string | undefined;
 }
 
 const isBeforeExtras = (error: unknown) => String(error).includes('no such table: extras');
@@ -131,9 +134,10 @@ const OPEN_EXPIRY = -2;
 export async function untold(db: D1Database, now: number): Promise<Untold> {
   const news = `SELECT * FROM outages WHERE (told_down = 0 OR (told_down & ?4) > 0 OR (ended IS NOT NULL AND (told_up = 0 OR (told_up & ?4) > 0)))
     AND NOT (service = ?1 AND told_down = 0 AND COALESCE(ended - started < ?3, started > ?2))`;
-  // Rows without a service hold extras in place of the reason: started = 0 for telemetry, started = 1 for expiries.
-  const extras = `UNION ALL SELECT '', 0, NULL, body, 0, 0 FROM extras WHERE name = 'telemetry'
-    UNION ALL SELECT '', 1, NULL, body, 0, 0 FROM extras WHERE name = 'expiries'
+  // Rows without a service hold extras in place of the reason: started = 0 for telemetry, 1 for expiries,
+  // 2 for the heartbeat and 3 for muted alarms. They share one SELECT, as D1 refuses more than five joined by UNION ALL.
+  const extras = `UNION ALL SELECT '', CASE name WHEN 'telemetry' THEN 0 WHEN 'expiries' THEN 1 WHEN 'heartbeat' THEN 2 ELSE 3 END, NULL, body, 0, 0
+      FROM extras WHERE name IN ('telemetry', 'expiries', 'heartbeat', 'mutes')
     UNION ALL SELECT service, started, ended, reason, ${OPEN}, 0 FROM outages WHERE service LIKE 'telemetry/%' AND ended IS NULL
     UNION ALL SELECT service, started, ended, reason, ${OPEN_EXPIRY}, 0 FROM outages WHERE service LIKE 'expiry/%'`;
   const ask = async (sql: string) =>
@@ -149,6 +153,8 @@ export async function untold(db: D1Database, now: number): Promise<Untold> {
     open: results.filter(({ told_down }) => told_down === OPEN).map(({ service }) => service),
     expiries: results.find(({ service, started }) => !service && started === 1)?.reason,
     openExpiries: results.filter(({ told_down }) => told_down === OPEN_EXPIRY).map(({ service }) => service),
+    heartbeat: results.find(({ service, started }) => !service && started === 2)?.reason,
+    mutes: results.find(({ service, started }) => !service && started === 3)?.reason,
   };
 }
 
@@ -207,9 +213,9 @@ export async function hasExtra(db: D1Database): Promise<boolean> {
 }
 
 /** What a program of yours can send. */
-export type Source = 'numbers' | 'telemetry' | 'expiries';
+export type Source = 'numbers' | 'telemetry' | 'expiries' | 'heartbeat' | 'mutes';
 
-/** The numbers, telemetry or expiry dates you sent, as they were stored, or undefined when nothing was. */
+/** The numbers, telemetry, expiry dates or heartbeat you sent, or the muted alarms, as they were stored, or undefined when nothing was. */
 export async function sentRow(db: D1Database, name: Source): Promise<string | undefined> {
   try {
     const { results } = await db.prepare('SELECT body FROM extras WHERE name = ?').bind(name).all<{ body: string }>();
@@ -220,16 +226,8 @@ export async function sentRow(db: D1Database, name: Source): Promise<string | un
   }
 }
 
-export async function saveNumbers(db: D1Database, body: string): Promise<void> {
-  await db.prepare("INSERT INTO extras (name, body) VALUES ('numbers', ?) ON CONFLICT (name) DO UPDATE SET body = excluded.body").bind(body).run();
-}
-
-export async function saveTelemetry(db: D1Database, body: string): Promise<void> {
-  await db.prepare("INSERT INTO extras (name, body) VALUES ('telemetry', ?) ON CONFLICT (name) DO UPDATE SET body = excluded.body").bind(body).run();
-}
-
-export async function saveExpiries(db: D1Database, body: string): Promise<void> {
-  await db.prepare("INSERT INTO extras (name, body) VALUES ('expiries', ?) ON CONFLICT (name) DO UPDATE SET body = excluded.body").bind(body).run();
+export async function saveRow(db: D1Database, name: Source, body: string): Promise<void> {
+  await db.prepare('INSERT INTO extras (name, body) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET body = excluded.body').bind(name, body).run();
 }
 
 /** Ends the alarms in `over` and starts those in `due`, with two statements for any number of them. */

@@ -7,6 +7,7 @@ import { dueExpiries, expiryWarnings, isGone, mergeExpiries, readExpiries, recei
 import { feed } from './feed.ts';
 import { maySend, readNumbers, receive, type NumbersEnv } from './numbers.ts';
 import { page, unavailable } from './page.ts';
+import { isMuted, readHeartbeat, readMutes, receiveHeartbeat, setMute, silenced, storedMutes, type Mutes } from './ops.ts';
 import { plannedAt } from './planned.ts';
 import { results } from './results.ts';
 import { status, unknownStatus } from './status.ts';
@@ -21,8 +22,13 @@ export interface Env extends WaysEnv, AccessEnv, UsageEnv, NumbersEnv {
   DB: D1Database;
   /** Services that are checked but not on the public page, as a JSON list in the form of src/config.ts. */
   MORE_SERVICES?: string;
+  /** An address of the Cloud that is checked like a service, but never shown on the public page. */
+  CLOUD_HEALTH_URL?: string;
   VERSION?: WorkerVersionMetadata;
 }
+
+/** The id under which the Cloud is checked. */
+const CLOUD = 'cloud';
 
 const HEADERS = {
   'content-type': 'text/html; charset=utf-8',
@@ -69,8 +75,14 @@ const endings = (db: D1Database, id: string, now: number) =>
 const isService = (entry: Partial<Service> | null): entry is Service =>
   [entry?.id, entry?.name, entry?.url, entry?.word ?? 'none'].every((value) => typeof value === 'string' && value);
 
+/** The Cloud is checked like the services, once its address is set. When a service already has its id, /checks says so. */
+function withCloud(all: Service[], { CLOUD_HEALTH_URL: url }: Env): Service[] {
+  if (!url?.startsWith('https://') || all.some(({ id }) => id === CLOUD)) return all;
+  return [...all, { id: CLOUD, name: 'Cloud health', url }];
+}
+
 /** All services. A mistake in MORE_SERVICES must not stop the others, so then its list is left out as a whole. */
-function watched({ MORE_SERVICES }: Env): { all: Service[]; broken: boolean } {
+function listed({ MORE_SERVICES }: Env): { all: Service[]; broken: boolean } {
   if (!MORE_SERVICES) return { all: services, broken: false };
   try {
     const more: unknown = JSON.parse(MORE_SERVICES);
@@ -83,6 +95,11 @@ function watched({ MORE_SERVICES }: Env): { all: Service[]; broken: boolean } {
   }
   console.error('MORE_SERVICES is not a valid list');
   return { all: services, broken: true };
+}
+
+function watched(env: Env): { all: Service[]; broken: boolean } {
+  const { all, broken } = listed(env);
+  return { all: withCloud(all, env), broken };
 }
 
 /** Sends a message on these ways at the same time and writes down which of them accepted it. `noted` says whether that worked. */
@@ -126,9 +143,12 @@ const remember = (what: string, age: number) =>
 /**
  * Tells at once when something else goes down, and otherwise once an hour from each Cloudflare location.
  * The database can't remember what was told, so the cache of the location does, for each way by itself.
+ * Muted services are not named, as long as the database could say which ones are.
  */
-async function tellWithoutDatabase(env: Env, down: string[], now: number): Promise<void> {
-  const text = databaseDown(down);
+async function tellWithoutDatabase(env: Env, failed: Service[], mutes: Mutes, now: number): Promise<void> {
+  const loud = failed.filter(({ id }) => !isMuted(mutes, id, now));
+  const down = loud.map(({ name }) => name).sort();
+  const text = databaseDown(down, loud.length < failed.length);
   await Promise.all(waysOf(env).map(async (way) => {
     const told = `${address}/database-down/${way.id}?${encodeURIComponent(down.join())}`;
     if (await remembered(told)) return;
@@ -227,7 +247,7 @@ export async function run(env: Env, now: number, pause?: number): Promise<void> 
   const { all, broken } = watched(env);
   const due = all.filter(({ id }) => !planned(id, now));
   const paused = all.filter(({ id }) => planned(id, now));
-  const down: string[] = [];
+  const down: Service[] = [];
   /** What is not wrong in this round, or in planned maintenance. When that can't be written, its outage still looks open. */
   const over = new Set(paused.map(({ id }) => id));
   if (!broken) over.add('MORE_SERVICES');
@@ -238,7 +258,7 @@ export async function run(env: Env, now: number, pause?: number): Promise<void> 
     ...due.map(async (service) => {
       const result = await check(service, pause);
       if (result.up) over.add(service.id);
-      else down.push(service.name);
+      else down.push(service);
       await twice(() => save(env.DB, service.id, result, now, endings(env.DB, service.id, now)), pause);
     }),
     ...paused.map(({ id }) => twice(() => env.DB.batch(endings(env.DB, id, now)), pause)),
@@ -251,6 +271,7 @@ export async function run(env: Env, now: number, pause?: number): Promise<void> 
   let writeFailed = saved.some(({ status }) => status === 'rejected');
   const find = () => inTime(untold(env.DB, now), PATIENCE).catch(() => undefined);
   let found = await find();
+  const mutes = storedMutes(found?.mutes);
   const known = mergeExpiries(expiries, storedExpiries(found?.expiries)?.items);
   let refresh = false;
   if (found) {
@@ -263,7 +284,7 @@ export async function run(env: Env, now: number, pause?: number): Promise<void> 
       writeFailed = true;
     }
   }
-  const changed = found && alarmChanges(found.telemetry, found.open, now);
+  const changed = found && alarmChanges(found.telemetry, found.heartbeat, found.open, now);
   if (changed) {
     try {
       await twice(() => writeAlerts(env.DB, changed.over, changed.due, now), pause);
@@ -275,7 +296,12 @@ export async function run(env: Env, now: number, pause?: number): Promise<void> 
   }
   // Once more, so what has just changed is told in this round.
   if (refresh) found = await find();
-  const news = found?.news;
+  // Muted alarms are held back. Those that are over by now are never told.
+  const quiet = found?.news.filter(({ service }) => isMuted(mutes, service, now)) ?? [];
+  if (quiet.some(({ ended }) => ended !== null)) {
+    await inTime(markTold(env.DB, silenced(quiet)), PATIENCE).catch((error: unknown) => console.error('Not marked as muted', error));
+  }
+  const news = found?.news.filter((outage) => !quiet.includes(outage));
   const goesOn = (outage: Outage) => outage.ended === null && isUsage(outage);
   // Most rounds don't read the free amounts. One with such an alarm to tell does, because it can be over without its end
   // being written. While they can't be read, only that is told, and an alarm about an amount waits.
@@ -284,9 +310,9 @@ export async function run(env: Env, now: number, pause?: number): Promise<void> 
   const isTrue = (outage: Outage) => outage.ended !== null
     || (goesOn(outage) ? !!raised.get(outage.service) : !(over.has(outage.service) || isGone(outage, known)));
   if (news) await tellNews(env, news.filter(isTrue), all, now, writeFailed);
-  if (!news || writeFailed) await tellWithoutDatabase(env, down.sort(), now);
+  if (!news || writeFailed) await tellWithoutDatabase(env, down, mutes, now);
   // The weekly summary needs a database that can be read and written.
-  else await tellWeek(env, now, async () => summary(await read(env.DB, now), all, broken, now, env.USAGE_TOKEN ? { items: await reading() } : undefined));
+  else await tellWeek(env, now, async () => summary(await read(env.DB, now), all, broken, now, mutes, env.USAGE_TOKEN ? { items: await reading() } : undefined));
 
   // Also when a write failed: a full database gets room again only this way.
   if (now % DAY < 120) await cleanUp(env.DB, now).catch((error) => console.error('Old results not deleted', error));
@@ -331,6 +357,14 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
       : new Response(body, { headers: { ...PRIVATE, 'content-type': 'text/javascript; charset=utf-8' } });
   }
 
+  if (url.pathname === '/checks/mute') {
+    if (request.method !== 'POST' || request.headers.get('origin') !== url.origin) return new Response(null, { status: 403 });
+    const form = await request.formData().catch(() => new FormData());
+    const done = await inTime(setMute(env.DB, form.get('id'), form.get('action'), now), VISIT);
+    if (!done) return new Response('Nothing was changed.', { status: 400, headers: { 'cache-control': 'no-store' } });
+    return new Response(null, { status: 303, headers: { location: '/checks#tab-alerts', 'cache-control': 'no-store' } });
+  }
+
   const { all, broken } = watched(env);
   // The page is there without what you sent, and says so.
   const unread: Source[] = [];
@@ -338,16 +372,19 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
     unread.push(what);
     return undefined;
   });
-  const [history, sent, items, script, numbers, telemetry, pushedExpiries] = await Promise.all([
+  const [history, sent, items, script, numbers, telemetry, pushedExpiries, heartbeat, mutes] = await Promise.all([
     inTime(read(env.DB, now), VISIT), inTime(messages(env.DB, 10), VISIT), env.USAGE_TOKEN ? usage(env, now) : undefined,
     inTime(hasExtra(env.DB), VISIT).catch(() => false), optional('numbers', readNumbers(env.DB)),
     optional('telemetry', readTelemetry(env.DB)), optional('expiries', readExpiries(env.DB)),
+    optional('heartbeat', readHeartbeat(env.DB)), optional('mutes', readMutes(env.DB)),
   ]);
   const found = {
     history, messages: sent, ways: waysOf(env), usage: env.USAGE_TOKEN ? { items } : undefined, numbers, telemetry, services: all, broken, now,
     expiries: mergeExpiries(expiries, pushedExpiries?.items),
     shown: services.map(({ id }) => id),
     working: all.map(({ id }) => id).filter((id) => planned(id, now)),
+    heartbeat, mutes: mutes ?? {},
+    cloud: { id: CLOUD, set: !!env.CLOUD_HEALTH_URL, taken: listed(env).all.some(({ id }) => id === CLOUD) },
   };
   if (url.pathname === '/checks/results.json') {
     return Response.json(results(found), { headers: { ...PRIVATE, 'content-type': 'application/json' } });
@@ -359,7 +396,7 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
 }
 
 /** The addresses behind the sign-in. */
-const CHECKS = ['/checks', '/checks/test', '/checks/results.json', '/checks/extra.js'];
+const CHECKS = ['/checks', '/checks/test', '/checks/mute', '/checks/results.json', '/checks/extra.js'];
 
 /** The public addresses that are made from the database. */
 const PAGES: Record<string, { headers: Record<string, string>; body: (db: D1Database, now: number) => Promise<string> }> = {
@@ -375,6 +412,7 @@ async function answer(request: Request, env: Env, ctx: ExecutionContext): Promis
   if (url.pathname === '/numbers' && await maySend(request, env)) return receive(request, env.DB);
   if (url.pathname === '/telemetry' && await maySend(request, env)) return receiveTelemetry(request, env.DB);
   if (url.pathname === '/expiries' && await maySend(request, env)) return receiveExpiries(request, env.DB);
+  if (url.pathname === '/heartbeat' && await maySend(request, env)) return receiveHeartbeat(env.DB);
   const kind = PAGES[url.pathname];
   if (!kind) return new Response('Not found', { status: 404 });
   const headers = { ...PUBLIC, ...kind.headers };
