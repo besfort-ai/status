@@ -289,7 +289,7 @@ At the top it sums up the services, the fullest 5-hour and weekly window of your
 
 Both are only on `/checks` and in your messages, never on the public page.
 
-- **Cloud health:** run `npx wrangler secret put CLOUD_HEALTH_URL` and paste an `https://` address that answers without an error while your Cloud works. It is checked like a service with the id `cloud`, so it also counts towards the number of [services](#services) your plan can check.
+- **Cloud health:** run `npx wrangler secret put CLOUD_HEALTH_URL` and paste an `https://` address that answers without an error while your Cloud works. It is checked like a service with the id `cloud`, so it also counts towards the number of [services](#services) your plan can check. Don't give another service the id `cloud`, in `src/config.ts` or in `MORE_SERVICES`. Otherwise the address is not checked, and `/checks` says so.
 - **Relay heartbeat:** let your Relay send an empty request at least every few minutes. It uses the same key as [the numbers](#show-numbers-of-your-own), so follow steps 1 to 3 there first:
 
   ```sh
@@ -303,6 +303,8 @@ Both are only on `/checks` and in your messages, never on the public page.
 Run `npx wrangler d1 execute DB --remote --file schema.sql` once if your database has no table `extras`. Without it nothing can be snoozed or muted, and the buttons lead to an error page.
 
 Under **Alerts & History** on `/checks`, each check and alarm can be snoozed for 1 hour, 24 hours or 7 days, or muted until you unmute it. No message goes out about it in that time, and the pages still show its state. When it still goes on after a snooze, you get the message then. What starts and ends while it is muted is never told, and neither is the end of an alarm that you were told about before.
+
+The summary on Monday leaves out what is snoozed or muted at that time, and outages that ended while they were muted. When it has nothing else to report, it says "nothing to report, apart from what was muted". It names a free amount only while the alarm for it isn't muted.
 
 The message that the database isn't working is the exception. It names the services that are down, and leaves out the snoozed and muted ones only when the database can still be read. When it can't, nobody knows which ones those are, so the message names them too, and can come again when one of them goes down or comes back.
 
@@ -397,8 +399,8 @@ Each payload replaces the one before. The next check looks at it, and you get on
 
 The time for the queue counts from the first payload in a row that said so, and so does the time for an agent without `idleSince`. When many alarms come at once, a message takes as many as fit, outages of services first, and the rest follows with the next checks.
 
-So send at least every few minutes. `/checks/results.json` has the newest payload as `telemetry`, with times in UTC and `stale` set after 30 minutes, and nothing of it is public. To stop, delete it together with its open alarms. Otherwise you get the message that nothing arrives, and alarms that are still open never end. No message says that the deleted ones are over:
+So send at least every few minutes. `/checks/results.json` has the newest payload as `telemetry`, with times in UTC and `stale` set after 30 minutes, and nothing of it is public. To stop, delete it together with its open alarms. Otherwise you get the message that nothing arrives, and alarms that are still open never end. No message says that the deleted ones are over. An alarm about the [heartbeat](#check-a-cloud-and-a-relay) stays, as it doesn't come from telemetry:
 
 ```sh
-npx wrangler d1 execute DB --remote --command "DELETE FROM extras WHERE name = 'telemetry'; DELETE FROM outages WHERE service LIKE 'telemetry/%' AND ended IS NULL"
+npx wrangler d1 execute DB --remote --command "DELETE FROM extras WHERE name = 'telemetry'; DELETE FROM outages WHERE service LIKE 'telemetry/%' AND service <> 'telemetry/heartbeat' AND ended IS NULL"
 ```

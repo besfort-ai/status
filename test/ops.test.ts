@@ -2,6 +2,8 @@
 // blocked work, and snoozing and muting alarms.
 import assert from 'node:assert/strict';
 import { timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, before, beforeEach, test } from 'node:test';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { services } from '../src/config.ts';
@@ -155,7 +157,7 @@ test('blocked work is listed with links, only behind the sign-in', async () => {
   const html = await page();
   assert.match(html, /Blocked work.*href="https:\/\/tracker\.example\.com\/items\/a"[^>]*>Needs &#60;a&#62; key</s);
   for (const path of ['/', '/status.json', '/feed.xml']) {
-    assert.equal((await (await ask(path, {}, false)).text()).includes('tracker.example.com'), false, path);
+    assert.doesNotMatch(await (await ask(path, {}, false)).text(), /tracker|items\/a|Needs/, path);
   }
   assert.equal((await ask('/checks', {}, false)).status, 404);
   assert.equal((await ask('/checks/results.json', {}, false)).status, 404);
@@ -271,4 +273,129 @@ test('a muted service is named when the database can’t say what is muted', asy
   await round();
   assert.equal(sent.length, 1);
   assert.match(sent[0]!, /Down in this check: Cloud health\./);
+});
+
+/** The next round is the first one for the weekly summary, on a Monday at 07:00 UTC. The checks began before it. */
+const beforeSummary = async () => {
+  now = Date.parse('2027-01-11T06:30Z') / 1000;
+  await round(0);
+};
+const untilSummary = async () => {
+  now = Date.parse('2027-01-11T06:58Z') / 1000;
+  await round();
+};
+
+test('the weekly summary leaves out a muted service that is down, and doesn’t say that nothing was', async () => {
+  await beforeSummary();
+  await mute('cloud', 'mute');
+  cloudUp = false;
+  await round();
+  await untilSummary();
+  assert.deepEqual(sent, ['🟢 Since 11 Jan: nothing to report, apart from what was muted.\nhttps://status.besfort.ai/checks']);
+});
+
+test('the weekly summary leaves out a snoozed service and still has the others', async () => {
+  const other = { id: 'other', name: 'Other', url: CLOUD };
+  services.push(other);
+  await beforeSummary();
+  await mute('cloud', '24h');
+  cloudUp = false;
+  await round();
+  await untilSummary();
+  assert.equal(sent.length, 2);
+  assert.match(sent[1]!, /^🟠 Since 11 Jan:\nOther: down once, 28 min in total, still down\.\nhttps/);
+  assert.equal(sent.join().includes('Cloud'), false);
+});
+
+test('the weekly summary leaves out what started and ended while muted, also after unmuting', async () => {
+  await beforeSummary();
+  await mute('cloud', 'mute');
+  cloudUp = false;
+  await round();
+  cloudUp = true;
+  await round();
+  await mute('cloud', 'unmute');
+  await untilSummary();
+  assert.deepEqual(sent.map((text) => text.split('\n')[0]), ['🟢 Since 11 Jan: nothing to report, apart from what was muted.']);
+});
+
+test('the weekly summary counts only the outages of a service that were not muted', async () => {
+  await beforeSummary();
+  await mute('cloud', 'mute');
+  cloudUp = false;
+  await round();
+  cloudUp = true;
+  await round();
+  await mute('cloud', 'unmute');
+  cloudUp = false;
+  await round();
+  cloudUp = true;
+  await round();
+  await untilSummary();
+  assert.match(sent.at(-1)!, /^🟠 Since 11 Jan:\nCloud health: down once, 2 min in total\.\nhttps/);
+});
+
+test('the weekly summary counts a muted service without trouble like the others', async () => {
+  await beforeSummary();
+  await mute('cloud', 'mute');
+  await untilSummary();
+  assert.match(sent[0]!, /^🟢 Since 11 Jan: all 2 checks ran, nothing was down\.\n/);
+});
+
+test('the weekly summary doesn’t name a list of services that is not valid while that is muted', async () => {
+  env.MORE_SERVICES = 'no list';
+  await mute('MORE_SERVICES', 'mute');
+  await beforeSummary();
+  await untilSummary();
+  assert.deepEqual(sent.map((text) => text.split('\n')[0]), ['🟢 Since 11 Jan: nothing to report, apart from what was muted.']);
+});
+
+test('the weekly summary says nothing about free amounts whose alarm is muted', async () => {
+  Object.assign(env, { USAGE_TOKEN: 'token', USAGE_ACCOUNT: 'account' });
+  const fetched = globalThis.fetch;
+  let used: number | undefined = 85e3;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (!String(url).includes('/graphql')) return fetched(url, init);
+    return Response.json(used === undefined ? {} : { data: { viewer: { accounts: [
+      { storage: [], operations: [], workers: [{ sum: { requests: used } }], database: [] },
+    ] } } });
+  }) as typeof fetch;
+  await mute('usage/workers/50', 'mute');
+  await mute('usage/workers/80', 'mute');
+  await beforeSummary();
+  await untilSummary();
+  assert.match(sent[0]!, /^🟢 Since 11 Jan: all 2 checks ran, nothing was down\.\nhttps/);
+
+  await mute('usage/workers/80', 'unmute');
+  now += 7 * 86400;
+  await round();
+  assert.match(sent.at(-1)!, /Free amounts at Cloudflare: Workers requests today is highest, 85%/);
+
+  used = undefined;
+  await mute('usage/unread', 'mute');
+  now += 7 * 86400;
+  await round();
+  assert.doesNotMatch(sent.at(-1)!, /Free amounts|free amounts/);
+});
+
+test('the command that stops the telemetry leaves the heartbeat alarm open, so it is not told again', async () => {
+  await push('/heartbeat');
+  await push('/telemetry', telemetry({ ci: { runnersOnline: 0 } }));
+  await round(12);
+  assert.equal(sent.length, 1);
+  const guide = readFileSync(join(import.meta.dirname, '../docs/setup.md'), 'utf8');
+  const command = /--command "(DELETE FROM extras WHERE name = 'telemetry';[^"]+)"/.exec(guide)![1]!;
+  for (const statement of command.split(';')) await env.DB.prepare(statement).run();
+  const { results } = await env.DB.prepare('SELECT service FROM outages').all<{ service: string }>();
+  assert.deepEqual(results.map(({ service }) => service), ['telemetry/heartbeat']);
+  await round();
+  assert.equal(sent.length, 1);
+});
+
+test('another service with the id of the Cloud is not shown as the Cloud, and the page says that the address is not checked', async () => {
+  services.push({ id: 'cloud', name: 'Shop', url: 'https://shop.example.com/' });
+  await round();
+  assert.match(await page(), /<h3>Cloud health<\/h3><span class="badge warn">Not checked<\/span><\/div><p class="sub">Another service has the id cloud/);
+  delete env.CLOUD_HEALTH_URL;
+  assert.match(await page(), /<h3>Cloud health<\/h3><span class="badge warn">Not set up</);
 });

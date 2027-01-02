@@ -39,8 +39,11 @@ export function checksPage({ history, messages, ways = waysOf({}), all, usage, n
   heartbeat?: number | undefined;
   /** The snoozed and muted alarms. */
   mutes?: Mutes;
-  /** The Cloud and the Relay: the id under which the Cloud is checked, and whether an address for it is set. Left out when nobody asked. */
-  cloud?: { id: string; set: boolean } | undefined;
+  /**
+   * The Cloud and the Relay: the id under which the Cloud is checked, whether an address for it is set, and whether
+   * another service has that id. Left out when nobody asked.
+   */
+  cloud?: { id: string; set: boolean; taken: boolean } | undefined;
   /** Which of these can't be read. They are left out then. */
   unread?: Source[];
   /** The dates you entered. */
@@ -161,9 +164,10 @@ export function checksPage({ history, messages, ways = waysOf({}), all, usage, n
   const card = (title: string, badge: string, text: string) =>
     `<li class="card"><div class="head"><h3>${title}</h3>${badge}</div><p class="sub">${text}</p></li>`;
   const badge = (state: string, label: string) => `<span class="badge ${state}">${label}</span>`;
-  const cloudRow = rows[services.findIndex(({ id }) => id === cloud?.id)];
+  const cloudRow = cloud?.taken ? undefined : rows[services.findIndex(({ id }) => id === cloud?.id)];
   const ops = !cloud ? '' : `<section><h2>Cloud and Relay</h2><ul class="cards" role="list">${
     cloudRow ? card('Cloud health', pill(cloudRow.state), cloudRow.ms === undefined ? escape(cloudRow.why) || 'No good check yet' : `Answered in ${cloudRow.ms} ms`)
+      : cloud.set && cloud.taken ? card('Cloud health', badge('warn', 'Not checked'), `Another service has the id ${cloud.id}, so CLOUD_HEALTH_URL is not checked.`)
       : card('Cloud health', badge('warn', 'Not set up'), cloud.set ? 'CLOUD_HEALTH_URL has to be an https address.' : 'CLOUD_HEALTH_URL is not set.')}${
     unread.includes('heartbeat') ? card('Relay heartbeat', badge('warn', 'Unknown'), 'Can’t be read right now.')
       : !beatState ? card('Relay heartbeat', badge('warn', 'Waiting'), 'No heartbeat yet.')

@@ -75,7 +75,7 @@ const endings = (db: D1Database, id: string, now: number) =>
 const isService = (entry: Partial<Service> | null): entry is Service =>
   [entry?.id, entry?.name, entry?.url, entry?.word ?? 'none'].every((value) => typeof value === 'string' && value);
 
-/** The Cloud is checked like the services, once its address is set. */
+/** The Cloud is checked like the services, once its address is set. When a service already has its id, /checks says so. */
 function withCloud(all: Service[], { CLOUD_HEALTH_URL: url }: Env): Service[] {
   if (!url?.startsWith('https://') || all.some(({ id }) => id === CLOUD)) return all;
   return [...all, { id: CLOUD, name: 'Cloud health', url }];
@@ -312,7 +312,7 @@ export async function run(env: Env, now: number, pause?: number): Promise<void> 
   if (news) await tellNews(env, news.filter(isTrue), all, now, writeFailed);
   if (!news || writeFailed) await tellWithoutDatabase(env, down, mutes, now);
   // The weekly summary needs a database that can be read and written.
-  else await tellWeek(env, now, async () => summary(await read(env.DB, now), all, broken, now, env.USAGE_TOKEN ? { items: await reading() } : undefined));
+  else await tellWeek(env, now, async () => summary(await read(env.DB, now), all, broken, now, mutes, env.USAGE_TOKEN ? { items: await reading() } : undefined));
 
   // Also when a write failed: a full database gets room again only this way.
   if (now % DAY < 120) await cleanUp(env.DB, now).catch((error) => console.error('Old results not deleted', error));
@@ -384,7 +384,7 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
     shown: services.map(({ id }) => id),
     working: all.map(({ id }) => id).filter((id) => planned(id, now)),
     heartbeat, mutes: mutes ?? {},
-    cloud: { id: CLOUD, set: !!env.CLOUD_HEALTH_URL },
+    cloud: { id: CLOUD, set: !!env.CLOUD_HEALTH_URL, taken: listed(env).all.some(({ id }) => id === CLOUD) },
   };
   if (url.pathname === '/checks/results.json') {
     return Response.json(results(found), { headers: { ...PRIVATE, 'content-type': 'application/json' } });
