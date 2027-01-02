@@ -53,20 +53,24 @@ export function bars(slots: Slot[], now: number): string {
     const text = slot ? `${day(at)}: ${uptimePercent(slot.good, slot.checks)}` : `${day(at)}: no data`;
     return { at, slot, text };
   });
+  // Places and widths are shares of the whole, so the bars fill any width and the corners stay round.
+  const percent = (units: number) => `${((units * 100) / (KEEP_DAYS * 5)).toFixed(3)}%`;
   const rects = days.map(({ slot, text }, index) => {
     const kind = !slot ? 'none' : slot.good === slot.checks ? 'good' : slot.good / slot.checks >= 0.99 ? 'some' : 'bad';
-    return `<rect class="${kind}" x="${index * 5}" width="4" height="30" rx="1.5"><title>${text}</title></rect>`;
+    return `<rect class="${kind}" x="${percent(index * 5)}" width="${percent(4)}" height="100%" rx="1.5"><title>${text}</title></rect>`;
   }).join('');
-  return `<svg class="bars" viewBox="0 0 449 30" preserveAspectRatio="none" role="img" aria-label="Uptime of the last 90 days: ${uptime(slots)}">${rects}</svg>
+  return `<svg class="bars" role="img" aria-label="Uptime of the last 90 days: ${uptime(slots)}">${rects}</svg>
         <p class="ends"><span>90 days ago</span><span class="legend"><span class="swatch none" aria-hidden="true"></span>No data</span><span>Today</span></p>
         ${badDays(days, now)}`;
 }
 
 /** Everything around the content that both pages share. */
-export function layout({ title, head, tone, heading, intro, note, main, footer, kind }: {
+export function layout({ title, head, tone, heading, intro, note, main, footer, kind, style }: {
   title: string; head: string; tone: Tone; heading: string; intro: string; note?: string; main: string; footer: string;
   /** A class for the body, for a page with a layout of its own. */
   kind?: string;
+  /** The address of a further style sheet for such a page. */
+  style?: string;
 }): string {
   return `<!doctype html>
 <html lang="en">
@@ -82,7 +86,7 @@ ${head}
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="preload" href="/fonts/inter-display-600.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/style.css">${style ? `\n  <link rel="stylesheet" href="${style}">` : ''}
 </head>
 <body${kind ? ` class="${kind}"` : ''}>
   <header class="intro ${tone}">
@@ -93,7 +97,7 @@ ${head}
   <main>
     ${main}
   </main>
-  <footer>${footer}${themeSwitch}<p class="note">© 2026 Besfort · <a href="https://besfort.ai/terms">Terms</a> · All product names and trademarks belong to their owners. Besfort is independent and not affiliated with, endorsed by or sponsored by any company mentioned here.</p></footer>
+  <footer>${footer}${themeSwitch}<p class="note">© ${new Date().getUTCFullYear()} Besfort · <a href="https://besfort.ai/terms">Terms</a> · All product names and trademarks belong to their owners. Besfort is independent and not affiliated with, endorsed by or sponsored by any company mentioned here.</p></footer>
 </body>
 </html>`;
 }

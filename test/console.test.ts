@@ -1,7 +1,7 @@
 // The page with all checks as a console: the numbers at the top, the views, and what needs a look.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { checksStyle } from '../src/checks-style.ts';
 import { checksPage } from '../src/checks.ts';
 import type { Telemetry } from '../src/telemetry.ts';
 
@@ -78,7 +78,7 @@ test('each tile that holds old telemetry is grey and says from when it is', () =
   assert.deepEqual(stale(page(sent({ received: NOW - 31 * 60, ci }))), ['5h window', 'Weekly window', 'Worker pool', 'Queue', 'CI / Actions']);
   assert.deepEqual(stale(page(sent({ ci }))), []);
   // The values and counts in a tile have no colour of their own, so they take this one.
-  const style = readFileSync(`${import.meta.dirname}/../public/style.css`, 'utf8');
+  const style = checksStyle;
   assert.match(style, /\.kpi\.stale[^{}]*\{[^}]*color: var\(--mute\)/);
   assert.equal(/\.(value|counts dd) \{[^}]*[ ;]color:/.test(style), false);
 });
