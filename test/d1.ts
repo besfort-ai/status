@@ -2,9 +2,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
 
+/** D1 refuses a SELECT with more parts than this, joined by UNION ALL or the like. SQLite itself allows 500. */
+const MOST_PARTS = 5;
+
 /** The small part of D1 that the checker uses, on the SQLite that comes with Node. */
 export function database(): D1Database {
-  const sqlite = new DatabaseSync(':memory:');
+  const sqlite = new DatabaseSync(':memory:', { limits: { compoundSelect: MOST_PARTS } });
   sqlite.exec(readFileSync(join(import.meta.dirname, '../schema.sql'), 'utf8'));
 
   const statement = (prepared: StatementSync, values: SQLInputValue[] = []) => ({

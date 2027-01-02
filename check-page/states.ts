@@ -171,6 +171,23 @@ export const states: { name: string; public: string; checks: string; path?: stri
     },
   },
   {
+    name: 'Cloud, Relay, CI alarms, blocked work and mutes', public: 'All systems operational', checks: 'All systems operational',
+    async set() {
+      await start(two);
+      await telemetry({
+        ...green(),
+        queue: { ...green().queue!, blocked: 2, failureRate24h: 0.4 },
+        ci: { minutesUsed: 1900, minutesLimit: 2000, runnersOnline: 0 },
+        blocked: [
+          { title: 'Waits for a key', url: 'https://tracker.example.com/items/a', since: now() - DAY },
+          { title: 'Abcdefghijklmnopqrstuvwxyz_0123456789_abcdefghijklmnopqrstuvwxyz_0123456789_abcdefghijklmnopqrstu', url: 'https://tracker.example.com/items/b' },
+        ],
+      });
+      await env.DB.prepare('INSERT INTO extras VALUES (?1, ?2)').bind('heartbeat', JSON.stringify({ received: now() - HOUR })).run();
+      await env.DB.prepare('INSERT INTO extras VALUES (?1, ?2)').bind('mutes', JSON.stringify({ website: 0, 'telemetry/ci/runners': now() + DAY })).run();
+    },
+  },
+  {
     name: 'stale telemetry', public: 'All systems operational', checks: 'All systems operational',
     async set() {
       await start(two);

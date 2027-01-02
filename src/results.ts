@@ -5,7 +5,7 @@ import type { Numbers } from './numbers.ts';
 import type { History, Message, Slot } from './store.ts';
 import { isTelemetry, telemetryData, type Telemetry } from './telemetry.ts';
 import { isUsage, type Usage } from './usage.ts';
-import { WAYS } from './ways.ts';
+import { ACCEPTED, WAYS } from './ways.ts';
 import { rounded } from './words.ts';
 
 const iso = (seconds: number) => new Date(seconds * 1000).toISOString();
@@ -64,8 +64,8 @@ export function results({ history, messages, usage, numbers, telemetry, expiries
       started: iso(started),
       ended: ended === null ? null : iso(ended),
       reason,
-      alarmAccepted: !!told_down,
-      allClearAccepted: !!told_up,
+      alarmAccepted: !!(told_down & ACCEPTED),
+      allClearAccepted: !!(told_up & ACCEPTED),
     })),
     /** The dates you entered, the closest first. `daysLeft` is below 0 when the day has passed. */
     expiries: [...expiries].sort((a, b) => a.on.localeCompare(b.on)).map(({ what, on }) => ({ what, on, daysLeft: daysLeft(on, now) })),

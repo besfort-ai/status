@@ -3,7 +3,8 @@ import { daysLeft, isExpiry } from './expiry.ts';
 import { bars, escape, layout, pill, recent, STALE, stateOf, sum, uptime, type State, type Tone } from './layout.ts';
 import { inPercent, OLD, type Item, type Numbers } from './numbers.ts';
 import type { History, Kind, Message, Outage, Slot, Source } from './store.ts';
-import { isTelemetry, type Telemetry } from './telemetry.ts';
+import { isMuted, MUTED, QUIET, type Mutes } from './ops.ts';
+import { CI, HEARTBEAT, isTelemetry, type Telemetry } from './telemetry.ts';
 import { consoleParts, meter } from './console.ts';
 import { amount, isUsage, percentUsed, share, type Usage } from './usage.ts';
 import { waits, WAYS, waysOf, type Way } from './ways.ts';
@@ -21,7 +22,7 @@ const response = (slots: Slot[]) => {
 };
 
 /** The page behind the sign-in: every check with its technical details, and the messages that went out. */
-export function checksPage({ history, messages, ways = waysOf({}), all, usage, numbers, telemetry, unread = [], expiries = [], services, shown, working, broken, now, zone, version, data }: {
+export function checksPage({ history, messages, ways = waysOf({}), all, usage, numbers, telemetry, unread = [], expiries = [], services, shown, working, broken, now, zone, version, data, heartbeat, mutes = {}, cloud }: {
   history: History;
   messages: Message[];
   /** The ways for messages that are set. Only Telegram when left out. */
@@ -34,7 +35,13 @@ export function checksPage({ history, messages, ways = waysOf({}), all, usage, n
   numbers?: Numbers | undefined;
   /** What was last sent about agents, their health, the queue and CI. */
   telemetry?: Telemetry | undefined;
-  /** Which of these two can't be read. They are left out then. */
+  /** When the Relay last sent a heartbeat. */
+  heartbeat?: number | undefined;
+  /** The snoozed and muted alarms. */
+  mutes?: Mutes;
+  /** The Cloud and the Relay: the id under which the Cloud is checked, and whether an address for it is set. Left out when nobody asked. */
+  cloud?: { id: string; set: boolean } | undefined;
+  /** Which of these can't be read. They are left out then. */
   unread?: Source[];
   /** The dates you entered. */
   expiries?: Expiry[];
@@ -95,8 +102,8 @@ export function checksPage({ history, messages, ways = waysOf({}), all, usage, n
   const list = (names: string[]) => names.join(' and ');
   const outage = ({ service, started, ended, reason, told_down, told_up }: Outage) => {
     const name = services.find(({ id }) => id === service)?.name ?? service;
-    const missing = ways.filter((way) => waits(told_down, way) || (ended !== null && waits(told_up, way))).map(({ name }) => name);
-    const alarm = !told_down ? 'Alarm not accepted yet' : ended !== null && !told_up ? 'Alarm accepted, the all-clear not yet'
+    const missing = (told_down | told_up) & MUTED ? [] : ways.filter((way) => waits(told_down, way) || (ended !== null && waits(told_up, way))).map(({ name }) => name);
+    const alarm = (told_down | told_up) & MUTED ? 'Muted, so no message' : !told_down ? 'Alarm not accepted yet' : ended !== null && !told_up ? 'Alarm accepted, the all-clear not yet'
       : missing.length ? `Alarm accepted, but not yet by ${list(missing)}` : 'Alarm accepted';
     return `<li><strong>${escape(name)}</strong> <span>${time(started)}, ${ended === null ? `for ${duration(now - started)} now` : `for ${duration(ended - started)}`}</span><p>${escape(reason)}. ${alarm}.</p></li>`;
   };
@@ -150,12 +157,46 @@ export function checksPage({ history, messages, ways = waysOf({}), all, usage, n
   /** What a view says without telemetry. */
   const empty = (text: string) => (unread.includes('telemetry') ? 'The telemetry can’t be read right now.' : text);
 
+  const beatState = heartbeat === undefined ? undefined : heartbeat <= now - QUIET ? 'down' as const : 'ok' as const;
+  const card = (title: string, badge: string, text: string) =>
+    `<li class="card"><div class="head"><h3>${title}</h3>${badge}</div><p class="sub">${text}</p></li>`;
+  const badge = (state: string, label: string) => `<span class="badge ${state}">${label}</span>`;
+  const cloudRow = rows[services.findIndex(({ id }) => id === cloud?.id)];
+  const ops = !cloud ? '' : `<section><h2>Cloud and Relay</h2><ul class="cards" role="list">${
+    cloudRow ? card('Cloud health', pill(cloudRow.state), cloudRow.ms === undefined ? escape(cloudRow.why) || 'No good check yet' : `Answered in ${cloudRow.ms} ms`)
+      : card('Cloud health', badge('warn', 'Not set up'), cloud.set ? 'CLOUD_HEALTH_URL has to be an https address.' : 'CLOUD_HEALTH_URL is not set.')}${
+    unread.includes('heartbeat') ? card('Relay heartbeat', badge('warn', 'Unknown'), 'Can’t be read right now.')
+      : !beatState ? card('Relay heartbeat', badge('warn', 'Waiting'), 'No heartbeat yet.')
+      : card('Relay heartbeat', badge(beatState, beatState === 'ok' ? 'OK' : 'Down'), `Last one ${ago(heartbeat!)}`)}</ul></section>`;
+
+  // What can be snoozed or muted: the checks, the alarms from above, and whatever else is wrong or muted now.
+  const targets = new Map<string, string>([
+    ...services.map(({ id, name }): [string, string] => [id, name]),
+    [HEARTBEAT, 'Relay heartbeat'], [CI.minutes, 'CI minutes'], [CI.runners, 'Self-hosted runners'], [CI.failures, 'Job failure rate'],
+  ]);
+  for (const { service, ended, reason } of history.outages) if (ended === null && !targets.has(service)) targets.set(service, reason);
+  for (const id of Object.keys(mutes)) if (isMuted(mutes, id, now) && !targets.has(id)) targets.set(id, id);
+  const button = (action: string, label: string) => `<button name="action" value="${action}">${label}</button>`;
+  const control = ([id, label]: [string, string]) => {
+    const muted = isMuted(mutes, id, now);
+    const open = history.outages.some(({ service, ended }) => service === id && ended === null);
+    const state = !muted ? (open ? 'Alarm is on' : 'Messages on') : mutes[id] ? `Snoozed until ${time(mutes[id])}` : 'Muted';
+    return `<li class="card mute"><div class="head"><h3>${escape(label)}</h3>${badge(muted || open ? 'warn' : 'ok', state)}</div>
+        <form method="post" action="/checks/mute" aria-label="Snooze or mute ${escape(label)} (${escape(id)})"><input type="hidden" name="id" value="${escape(id)}">${
+      muted ? button('unmute', 'Unmute') : `${button('1h', 'Snooze 1 h')}${button('24h', '24 h')}${button('7d', '7 days')}${button('mute', 'Mute')}`}</form></li>`;
+  };
+  const controls = `<section><h2>Snooze and mute</h2>
+      <p class="quiet">${unread.includes('mutes') ? 'What is muted can’t be read right now.' : 'No messages about what is snoozed or muted. This page still shows its state. An alarm that goes on after a snooze is told then.'}</p>
+      <ul class="cards" role="list">${[...targets].map(control).join('')}</ul>
+    </section>`;
+
   const parts = consoleParts({
     telemetry, unread, now, zone,
     services: rows.map(({ name, state, ms, why }) => ({ name, state, ms, why })),
     expiries,
     usage,
     numbers,
+    relay: beatState,
     alert: messages.find(({ kind }) => kind === 'alarm'),
   });
   const health = parts.health;
@@ -178,6 +219,7 @@ export function checksPage({ history, messages, ways = waysOf({}), all, usage, n
     <div class="tabs">${TABS.map(([id, label]) => `<a href="#tab-${id}" id="link-${id}">${label}</a>`).join('')}</div>
     <div class="panel" id="tab-overview">${parts.overview}</div>
     <div class="panel" id="tab-health">
+      ${ops}
       <section><h2>Live endpoints</h2><ul class="services" role="list">${rows.map(({ html }) => html).join('')}</ul></section>
       ${amounts ?? ''}
       ${health}
@@ -187,12 +229,13 @@ export function checksPage({ history, messages, ways = waysOf({}), all, usage, n
     <div class="panel" id="tab-queue">${parts.queue || quiet('Queue and CI', empty('Nothing was sent about a queue or CI yet.'))}</div>
     <div class="panel" id="tab-alerts">
       <section class="messages" id="messages">
-        <div class="head"><h2>${onlyTelegram ? 'Messages to your phone' : 'Messages'}</h2><form method="post" action="/checks/test"><button>Send a test</button></form></div>
+        <div class="head"><h2>${onlyTelegram ? 'Messages to your phone' : 'Messages'}</h2><form method="post" action="/checks/test" aria-label="Test message"><button>Send a test</button></form></div>
         <p class="quiet">Accepted means that ${onlyTelegram ? 'Telegram took the message' : 'Telegram took the message, or that your webhook answered without an error'}. A summary comes every Monday. If none came, send a test.</p>
         <p id="test" role="status"></p>
         ${messages.length ? `<ul class="notes" role="list">${messages.slice(0, all ? undefined : SHOWN).map(message).join('')}</ul>` : ''}
         ${more}
       </section>
+      ${controls}
       <section><h2>Outages in the last 90 days</h2>${outages.length ? `<ul class="notes" role="list">${outages.map(outage).join('')}</ul>` : '<p class="quiet">None.</p>'}</section>
     </div>`,
     footer: '<a href="/">Public page</a>',

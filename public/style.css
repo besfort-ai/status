@@ -126,6 +126,7 @@ section { padding: 28px 0; }
 #test:not(:empty) { margin-top: 8px; font-weight: 600; }
 section + .services { border-top: 1px solid var(--line); }
 .notes li { margin-top: 16px; }
+.notes a { color: inherit; overflow-wrap: anywhere; text-underline-offset: 4px; }
 .notes span:not(.state), .notes p, .quiet { color: var(--mute); }
 @media (min-width: 600px) { .notes li > span:not(.state) { white-space: nowrap; } }
 .notes p { white-space: pre-line; overflow-wrap: anywhere; }
@@ -245,6 +246,9 @@ body.checks { max-width: 1280px; font-size: 0.9375rem; font-variant-numeric: tab
 .checks th, .checks td { min-width: 0; padding-right: 4px; font-size: 0.75rem; white-space: nowrap; }
 .window { margin-top: 10px; }
 .window .head { align-items: baseline; font-weight: 600; }
+.mute form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.mute button { padding: 6px 12px; font-size: 0.8125rem; }
+.mute h3 { min-width: 0; overflow-wrap: anywhere; }
 .badge { padding: 1px 10px; border: 1px solid var(--line); border-radius: 99px; font-size: 0.8125rem; font-weight: 600; white-space: nowrap; }
 .badge.busy, .badge.ok { border-color: var(--lime); background: var(--lime); color: var(--on-fill); }
 .badge.limited, .badge.warn { border-color: var(--amber); background: var(--amber); color: var(--on-fill); }

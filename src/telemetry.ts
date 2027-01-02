@@ -1,5 +1,6 @@
 import { bodyOf, isTime, OLD, parse } from './numbers.ts';
-import { saveTelemetry, sentRow, type Outage } from './store.ts';
+import { QUIET, storedHeartbeat } from './ops.ts';
+import { saveRow, sentRow, type Outage } from './store.ts';
 import { time } from './words.ts';
 
 export type Kind = '5h' | '7d';
@@ -8,7 +9,8 @@ export interface Agent { id: string; state: 'busy' | 'idle' | 'down' | 'limited'
 export interface Health { id: string; group: 'infra' | 'pool' | 'sync' | 'runner'; name: string; state: 'ok' | 'warn' | 'down'; detail?: string; ageSec?: number }
 export interface Queue { ready: number; inProgress: number; inReview: number; blocked: number; open: number; failureRate24h?: number }
 export interface Ci { minutesUsed?: number; minutesLimit?: number; resetsAt?: number; runnersOnline?: number; runnersBusy?: number; queuedJobs?: number }
-export interface Sent { agents: Agent[]; health: Health[]; queue?: Queue; ci?: Ci }
+export interface Blocked { title: string; url: string; since?: number }
+export interface Sent { agents: Agent[]; health: Health[]; queue?: Queue; ci?: Ci; blocked?: Blocked[] }
 export interface Telemetry extends Sent {
   /** When it arrived, in seconds. */
   received: number;
@@ -24,6 +26,11 @@ const PREFIX = 'telemetry/';
 const STALE = `${PREFIX}stale`;
 const POOL = `${PREFIX}pool/all-idle`;
 const QUEUE_MISSING = `${PREFIX}queue/missing`;
+export const HEARTBEAT = `${PREFIX}heartbeat`;
+export const CI = { minutes: `${PREFIX}ci/minutes`, runners: `${PREFIX}ci/runners`, failures: `${PREFIX}ci/failures` };
+/** From these shares on, the used CI minutes and the failed jobs of the last 24 hours raise an alarm. */
+export const MANY_MINUTES = 0.8;
+export const MANY_FAILURES = 0.2;
 
 export const isTelemetry = ({ service }: Outage) => service.startsWith(PREFIX);
 
@@ -50,6 +57,8 @@ const number: Test = (value) => Number.isFinite(value);
 const amount: Test = (value) => Number.isFinite(value) && Number(value) >= 0;
 const share: Test = (value) => amount(value) && Number(value) <= 1;
 const count: Test = (value) => Number.isSafeInteger(value) && Number(value) >= 0;
+/** Only https, so a link on the page can't run a script. */
+const link: Test = (value) => text(300)(value) && URL.parse(value as string)?.protocol === 'https:';
 
 const isSent: Test = shape({
   agents: list(16, 'id', shape({
@@ -64,6 +73,7 @@ const isSent: Test = shape({
 }, {
   queue: shape({ ready: count, inProgress: count, inReview: count, blocked: count, open: count }, { failureRate24h: share }),
   ci: shape({}, { minutesUsed: amount, minutesLimit: amount, resetsAt: isTime, runnersOnline: count, runnersBusy: count, queuedJobs: count }),
+  blocked: list(30, 'url', shape({ title: text(100), url: link }, { since: isTime })),
 });
 
 /** A stored row, or undefined when there is none or it is not valid. */
@@ -104,7 +114,7 @@ export async function receiveTelemetry(request: Request, db: D1Database): Promis
   };
   const { queue } = rest;
   const sameQueue = queue && before?.queue && queue.ready > 0 === before.queue.ready > 0;
-  await saveTelemetry(db, JSON.stringify({
+  await saveRow(db, 'telemetry', JSON.stringify({
     received, ...rest,
     ...(queue && { queueSince: (sameQueue ? before.queueSince : undefined) ?? received }),
     agents: agents.map((agent) => (agent.state === 'idle' ? { ...agent, idleSince: agent.idleSince ?? since(agent) } : agent)),
@@ -120,7 +130,7 @@ const quota = (agent: string, kind: Kind | 'limit' | 'missing') => `${PREFIX}quo
  * Which of the open alarms are over, and which new ones are due with their text. What the telemetry
  * says nothing clear about stays as it is.
  */
-export function changes({ received, queueSince, agents, health, queue }: Telemetry, open: string[], now: number): { over: string[]; due: Record<string, string> } {
+export function changes({ received, queueSince, agents, health, queue, ci }: Telemetry, open: string[], now: number): { over: string[]; due: Record<string, string> } {
   const due: Record<string, string> = {};
   // Old telemetry says nothing about now.
   if (received < now - OLD) {
@@ -176,15 +186,27 @@ export function changes({ received, queueSince, agents, health, queue }: Telemet
     set(`${PREFIX}health/${id}`, state === 'down', () => `${name} (${id}): down.${detail ? ` ${detail.replace(/\.$/, '')}.` : ''}`);
   }
 
+  const minutes = ci?.minutesUsed !== undefined && ci.minutesLimit ? ci.minutesUsed / ci.minutesLimit : undefined;
+  set(CI.minutes, minutes === undefined ? undefined : minutes >= MANY_MINUTES, () => `CI: ${Math.floor(minutes! * 100)}% of the minutes used.`);
+  set(CI.runners, ci?.runnersOnline === undefined ? undefined : ci.runnersOnline === 0, () => 'CI: no self-hosted runner is online.');
+  const failed = queue?.failureRate24h;
+  set(CI.failures, failed === undefined ? undefined : failed >= MANY_FAILURES, () => `CI: ${Math.round(failed! * 100)}% of jobs failed in 24 h.`);
+
   // What is not in the list any more is over too.
   return { over: open.filter((id) => !lasting.has(id)), due };
 }
 
 /** What has to be written about the alarms, or undefined when nothing changes. */
-export function alarmChanges(body: string | undefined, open: string[], now: number) {
+export function alarmChanges(body: string | undefined, heartbeat: string | undefined, open: string[], now: number) {
   const telemetry = stored(body);
-  if (!telemetry) return undefined;
-  const found = changes(telemetry, open, now);
+  const found = telemetry ? changes(telemetry, open.filter((id) => id !== HEARTBEAT), now) : { over: [] as string[], due: {} as Record<string, string> };
+  // Without any heartbeat so far, nobody expects one.
+  const last = storedHeartbeat(heartbeat);
+  if (last !== undefined) {
+    const gone = last <= now - QUIET;
+    if (gone && !open.includes(HEARTBEAT)) found.due[HEARTBEAT] = `Relay heartbeat: nothing received since ${time(last)}.`;
+    if (!gone && open.includes(HEARTBEAT)) found.over.push(HEARTBEAT);
+  }
   return found.over.length || Object.keys(found.due).length ? found : undefined;
 }
 
@@ -202,6 +224,12 @@ export function telemetryLine({ service, reason, ended }: Outage): string {
   }
   if (type === 'idle') return `🟢 Agent ${rest}: no longer idle with work ready.`;
   if (type === 'pool') return '🟢 No longer all agents idle with nothing ready.';
+  if (type === 'heartbeat') return '🟢 Relay heartbeat: arriving again.';
+  if (type === 'ci') {
+    return rest === 'minutes' ? `🟢 CI: used minutes are under ${MANY_MINUTES * 100}% again.`
+      : rest === 'runners' ? '🟢 CI: a self-hosted runner is online again.'
+      : `🟢 CI: the failure rate is back under ${MANY_FAILURES * 100}%.`;
+  }
   if (type === 'queue') return '🟢 Telemetry: queue data arriving again.';
   if (type === 'health') return `🟢 Health check ${rest}: no longer down.`;
   return '🟢 Telemetry: arriving again.';
@@ -210,7 +238,7 @@ export function telemetryLine({ service, reason, ended }: Outage): string {
 const iso = (seconds: number | undefined) => (seconds === undefined ? undefined : new Date(seconds * 1000).toISOString());
 
 /** The telemetry as data for another program, with times in UTC. */
-export const telemetryData = ({ received, agents, health, queue, ci }: Telemetry, now: number) => ({
+export const telemetryData = ({ received, agents, health, queue, ci, blocked }: Telemetry, now: number) => ({
   received: iso(received),
   stale: received < now - OLD,
   agents: agents.map(({ idleSince, windows, ...agent }) => ({
@@ -219,4 +247,5 @@ export const telemetryData = ({ received, agents, health, queue, ci }: Telemetry
   health,
   queue: queue ?? null,
   ci: ci ? { ...ci, resetsAt: iso(ci.resetsAt) } : null,
+  blocked: blocked?.map(({ since, ...item }) => ({ ...item, since: iso(since) })) ?? null,
 });

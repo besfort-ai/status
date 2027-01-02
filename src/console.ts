@@ -5,9 +5,9 @@ import { daysLeft } from './expiry.ts';
 import { escape, type State } from './layout.ts';
 import { inPercent, OLD, type Numbers } from './numbers.ts';
 import type { Message, Source } from './store.ts';
-import type { Agent, Health, Kind, Telemetry, Window } from './telemetry.ts';
+import { MANY_FAILURES, type Agent, type Health, type Kind, type Telemetry, type Window } from './telemetry.ts';
 import { percentUsed, share, type Usage } from './usage.ts';
-import { clockIn } from './words.ts';
+import { clockIn, duration } from './words.ts';
 
 const LENGTH: Record<Kind, number> = { '5h': 5 * 3600, '7d': 7 * 86400 };
 const WINDOW: Record<Kind, string> = { '5h': '5h', '7d': 'Weekly' };
@@ -46,7 +46,7 @@ function tightest(agents: Agent[], kind: Kind) {
 
 export interface Row { name: string; state: State; ms: number | undefined; why: string }
 
-export function consoleParts({ telemetry, unread, services, expiries, usage, numbers, alert, now, zone }: {
+export function consoleParts({ telemetry, unread, services, expiries, usage, numbers, relay, alert, now, zone }: {
   telemetry: Telemetry | undefined;
   /** What can't be read, so that nobody knows whether something was sent. */
   unread: Source[];
@@ -56,6 +56,8 @@ export function consoleParts({ telemetry, unread, services, expiries, usage, num
   usage: { items: Usage[] | undefined } | undefined;
   /** The list you sent. */
   numbers: Numbers | undefined;
+  /** Whether the Relay heartbeat still arrives. Left out before the first one. */
+  relay?: 'ok' | 'down' | undefined;
   /** The newest alarm message. */
   alert: Message | undefined;
   now: number;
@@ -114,6 +116,7 @@ export function consoleParts({ telemetry, unread, services, expiries, usage, num
     if (state === 'down') need('bad', 'health', `${escape(name)} is down${why && `: ${escape(why)}`}`);
     else if (state !== 'up') need('warn', 'health', `${escape(name)}: ${state === 'work' ? 'planned maintenance' : 'no recent check'}`);
   }
+  if (relay === 'down') need('bad', 'health', 'Relay heartbeat has stopped');
   if (unread.includes('telemetry')) need('warn', 'quotas', 'The telemetry can’t be read');
   if (unread.includes('numbers')) need('warn', 'quotas', 'Your numbers can’t be read');
   if (stale) need('warn', 'quotas', `No telemetry since ${clock(telemetry.received)}`);
@@ -135,6 +138,9 @@ export function consoleParts({ telemetry, unread, services, expiries, usage, num
     if (stuck) need(stuck, 'queue', queue!.blocked ? `All agents are idle and work is blocked: ${queue!.blocked} blocked, none ready` : 'All agents are idle and the queue is empty');
     else if (queue?.ready && agents.some(({ state }) => state === 'idle')) need('warn', 'queue', `An agent is idle while ${queue.ready} ${queue.ready === 1 ? 'is' : 'are'} ready`);
     if ((minutes ?? 0) >= 80) need('bad', 'queue', `CI minutes at ${shown(minutes!)}`);
+    if (ci?.runnersOnline === 0) need('bad', 'queue', 'No self-hosted runner is online');
+    const failed = queue?.failureRate24h;
+    if (failed !== undefined && failed >= MANY_FAILURES) need('bad', 'queue', `${shown(percent(failed))} of jobs failed in 24 h`);
   }
   if (usage && !usage.items) need('warn', 'health', 'The free amounts at Cloudflare can’t be read');
   for (const item of usage?.items ?? []) {
@@ -195,5 +201,11 @@ export function consoleParts({ telemetry, unread, services, expiries, usage, num
   const actions = ci ? `<section><h2>CI and runners</h2>${old}<div class="card${stale ? ' stale' : ''}">${minutes === undefined ? '' : `<p class="value">${shown(minutes)}</p>${meter(minutes, stale)}`}
     <ul class="facts" role="list">${facts.map((fact) => `<li>${fact}</li>`).join('')}</ul></div></section>` : '';
 
-  return { strip, overview, health, quotas, queue: pills + actions };
+  const blocked = telemetry?.blocked;
+  const digest = blocked ? `<section><h2>Blocked work</h2>${old}${blocked.length
+    ? `<ul class="notes" role="list">${blocked.map(({ title, url, since }) =>
+      `<li><a href="${escape(url)}" rel="noreferrer">${escape(title)}</a>${since === undefined || since > now ? '' : ` <span>for ${duration(now - since)}</span>`}</li>`).join('')}</ul>`
+    : '<p class="quiet">Nothing is blocked.</p>'}</section>` : '';
+
+  return { strip, overview, health, quotas, queue: pills + digest + actions };
 }

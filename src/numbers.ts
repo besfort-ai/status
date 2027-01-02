@@ -1,4 +1,4 @@
-import { sentRow, saveNumbers } from './store.ts';
+import { sentRow, saveRow } from './store.ts';
 
 export interface NumbersEnv {
   /** The key a program of yours needs to send numbers or telemetry. Without it nobody can send any. */
@@ -80,7 +80,7 @@ export async function receive(request: Request, db: D1Database): Promise<Respons
   if (!isList(items)) {
     return new Response(`This is not a JSON list of up to ${MOST} entries, each with its own name, used from 0 to 1 and maybe resets in seconds.`, { status: 400 });
   }
-  await saveNumbers(db, JSON.stringify({ received: Math.floor(Date.now() / 1000), items } satisfies Numbers));
+  await saveRow(db, 'numbers', JSON.stringify({ received: Math.floor(Date.now() / 1000), items } satisfies Numbers));
   return new Response(null, { status: 204 });
 }
 
