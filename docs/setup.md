@@ -296,7 +296,42 @@ Both are only on `/checks` and in your messages, never on the public page.
   curl --header "@$HOME/.status-numbers" --request POST https://status.example.com/heartbeat
   ```
 
-  After the first one, you get a message when none arrived for 10 minutes. To stop, run `npx wrangler d1 execute DB --remote --command "DELETE FROM extras WHERE name = 'heartbeat'; DELETE FROM outages WHERE service = 'telemetry/heartbeat'"`.
+  After the first one, you get a message when none arrived for 10 minutes. To stop, stop what sends it, then run `npx wrangler d1 execute DB --remote --command "DELETE FROM extras WHERE name = 'heartbeat'; DELETE FROM outages WHERE service = 'telemetry/heartbeat'"`.
+
+### Send the heartbeat with systemd
+
+When your Relay is a systemd system service on Linux, the files in [`heartbeat/`](../heartbeat) send the request every 4 minutes, and only while that service is active. The machine needs `curl`. The key also lets its holder send numbers, telemetry and expiry dates, so put it only on a machine you trust with that.
+
+1. Copy the folder `heartbeat/` and your key file `.status-numbers` to the machine of the Relay, and run the next steps in the folder that has both.
+2. Install the script and give the key to a user of its own, which alone can read it:
+
+   ```sh
+   sudo useradd --system --no-create-home --shell /usr/sbin/nologin status-heartbeat
+   sudo install -m 755 heartbeat/heartbeat.sh /usr/local/bin/status-heartbeat
+   sudo install -d /etc/status-heartbeat
+   sudo install -o status-heartbeat -m 400 .status-numbers /etc/status-heartbeat/key
+   ```
+
+   Then delete the copy of `.status-numbers` that you made in step 1. Keep the file if it is the original, for example because this machine also sends your numbers or telemetry.
+
+3. Write your address and the name of the Relay's service into `/etc/status-heartbeat/env`:
+
+   ```sh
+   STATUS_ADDRESS=https://status.example.com
+   RELAY_UNIT=relay.service
+   ```
+
+4. Switch it on:
+
+   ```sh
+   sudo install -m 644 heartbeat/status-heartbeat.service heartbeat/status-heartbeat.timer /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now status-heartbeat.timer
+   ```
+
+5. Run `sudo systemctl start status-heartbeat.service` and look at `journalctl -u status-heartbeat.service`. Then `/checks` shows when the last heartbeat arrived. While the Relay is stopped, the log says so and nothing is sent. A service name that systemd doesn't know is an error there.
+
+To stop sending, run `sudo systemctl disable --now status-heartbeat.timer`.
 
 ## Snooze or mute an alarm
 

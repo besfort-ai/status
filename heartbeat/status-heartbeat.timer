@@ -1,0 +1,10 @@
+[Unit]
+Description=Send the Relay heartbeat every 4 minutes
+
+[Timer]
+# By the clock, so a run that failed doesn't stop the ones after it.
+OnCalendar=*:0/4
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target
