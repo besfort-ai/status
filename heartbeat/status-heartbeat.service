@@ -1,0 +1,15 @@
+[Unit]
+Description=Send the Relay heartbeat to the status page
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=status-heartbeat
+EnvironmentFile=/etc/status-heartbeat/env
+Environment=KEY_FILE=/etc/status-heartbeat/key
+ExecStart=/usr/local/bin/status-heartbeat
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
