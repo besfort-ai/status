@@ -10,8 +10,7 @@ Ours is live at [status.besfort.ai](https://status.besfort.ai).
 - One message when a service goes down, one when it is back, and a short summary every Monday
 - Uptime and outages of the last 90 days
 - A message before a certificate, domain or key runs out, on the day you enter
-- A message when [telemetry you send](docs/setup.md#send-telemetry-about-your-agents) shows that an agent is out of quota or idle
-- A second page only for you, with response times and the reason for each outage
+- A second page only for you, with response times, the reason for each outage and what [telemetry you send](docs/setup.md#send-telemetry-about-your-agents) says about your agents
 - Light and dark, as your system is set or as the visitor chooses. The choice stays in their browser
 - No cookies and no trackers on the public page, and it works without JavaScript
 

@@ -165,7 +165,7 @@ The Worker itself has no hardcoded limit on the number of services. How many it 
 - [Subrequests in one run](https://developers.cloudflare.com/workers/platform/limits/), with up to three visits to each service.
 - [D1 rows written per day](https://developers.cloudflare.com/d1/platform/pricing/).
 
-**On the Free plan, six services are a safe number**, counting `src/config.ts`, `MORE_SERVICES` and [`CLOUD_HEALTH_URL`](#check-a-cloud-and-a-relay) together. With six, the round with the weekly summary and the free amounts needs 48 queries, and with seven it needs 52. An alarm in that same round can still take six over the limit. Any number of alarms in one message needs 3 queries more: 2 to note the message and 1 to mark them as told. When alarms about [telemetry](#send-telemetry-about-your-agents) or the [heartbeat](#check-a-cloud-and-a-relay) start or end, another 3 come before that: 2 to write them down and 1 to read the news again. When something [snoozed or muted](#snooze-or-mute-an-alarm) ends, 1 more marks it, for any number of them. It is more when Telegram and the webhook get different messages. Results and alarms are written first, so then it is the summary that can be delayed or missing from the messages on `/checks`. With many more services, results and alarms fail too. `npm test` reports more than six entries in `src/config.ts`, but it can't see `MORE_SERVICES` and `CLOUD_HEALTH_URL`.
+**On the Free plan, six services are a safe number**, counting `src/config.ts`, `MORE_SERVICES` and [`CLOUD_HEALTH_URL`](#check-a-cloud-and-a-relay) together. With six, the round with the weekly summary and the free amounts needs 48 queries, and with seven it needs 52. An alarm in that same round can still take six over the limit. Any number of alarms in one message needs 3 queries more: 2 to note the message and 1 to mark them as told. When something [snoozed or muted](#snooze-or-mute-an-alarm) ends, 1 more marks it, for any number of them. It is more when Telegram and the webhook get different messages. Results and alarms are written first, so then it is the summary that can be delayed or missing from the messages on `/checks`. With many more services, results and alarms fail too. `npm test` reports more than six entries in `src/config.ts`, but it can't see `MORE_SERVICES` and `CLOUD_HEALTH_URL`.
 
 Planned maintenance goes into `src/config.ts` too. The service isn't checked in that time, so there is no alarm and the uptime stays as it is. An outage that is still open ends at the start of the maintenance, with one message to you. If the service is still down afterwards, a new outage starts:
 
@@ -287,7 +287,7 @@ At the top it sums up the services, the fullest 5-hour and weekly window of your
 
 ## Check a Cloud and a Relay
 
-Both are only on `/checks` and in your messages, never on the public page.
+Both are only for you, never on the public page. Cloud health sends messages like a service, the Relay heartbeat only shows on `/checks`.
 
 - **Cloud health:** run `npx wrangler secret put CLOUD_HEALTH_URL` and paste an `https://` address that answers without an error while your Cloud works. It is checked like a service with the id `cloud`, so it also counts towards the number of [services](#services) your plan can check. Don't give another service the id `cloud`, in `src/config.ts` or in `MORE_SERVICES`. Otherwise the address is not checked, and `/checks` says so.
 - **Relay heartbeat:** let your Relay send an empty request at least every few minutes. It uses the same key as [the numbers](#show-numbers-of-your-own), so follow steps 1 to 3 there first:
@@ -296,7 +296,7 @@ Both are only on `/checks` and in your messages, never on the public page.
   curl --header "@$HOME/.status-numbers" --request POST https://status.example.com/heartbeat
   ```
 
-  After the first one, you get a message when none arrived for 10 minutes. To stop, stop what sends it, then run `npx wrangler d1 execute DB --remote --command "DELETE FROM extras WHERE name = 'heartbeat'; DELETE FROM outages WHERE service = 'telemetry/heartbeat'"`.
+  `/checks` shows when the last one arrived, and that the heartbeat has stopped when none arrived for 10 minutes. No message goes out about it. To stop, stop what sends it, then run `npx wrangler d1 execute DB --remote --command "DELETE FROM extras WHERE name = 'heartbeat'"`.
 
 ### Send the heartbeat with systemd
 
@@ -373,7 +373,7 @@ Send the list again at least every 30 minutes, also when nothing has changed. Ot
 
 ## Send telemetry about your agents
 
-A program of yours can send the state of its agents, such as coding assistants that work through a queue, and you get a message when one needs you. It uses the same key as [the numbers](#show-numbers-of-your-own): follow steps 1 to 3 there, then send:
+A program of yours can send the state of its agents, such as coding assistants that work through a queue, and `/checks` shows it. It sends no messages. It uses the same key as [the numbers](#show-numbers-of-your-own): follow steps 1 to 3 there, then send:
 
 ```sh
 curl --header "@$HOME/.status-numbers" --data @telemetry.json https://status.example.com/telemetry
@@ -401,22 +401,10 @@ The answer is 204, or 400 for a payload with a mistake, which changes nothing. I
 | `ci` | Optional. Any of `minutesUsed`, `minutesLimit`, `resetsAt`, `runnersOnline`, `runnersBusy` and `queuedJobs`. |
 | `blocked` | Optional. Up to 30 pieces of blocked work, which `/checks` lists with their links: a `title` of 1 to 100 characters, an `https://` `url` of at most 300 characters, each only once, and maybe `since`. The 16 KB limit holds for the whole payload. |
 
-Each payload replaces the one before. The next check looks at it, and you get one message when one of these starts and one when it is over:
+Each payload replaces the one before. `/checks` marks what needs a look, such as a used up window, an agent that is limited, a health item that is down or no self-hosted runner online.
 
-- A window is used up. When the agent is still `limited` and no window is full, the alarm stays until it isn't.
-- An agent is `limited` although no window is used up. The message says how full its fullest window is.
-- An agent is `idle` and `queue.ready` is above 0, both for 10 minutes.
-- All agents are `idle` and nothing is ready, both for 10 minutes. The message says whether work is blocked or the queue is empty.
-- A health item is `down`.
-- 80% or more of the CI minutes are used (`ci.minutesUsed` of `ci.minutesLimit`).
-- No self-hosted runner is online (`ci.runnersOnline` is 0).
-- 20% or more of the jobs failed in the last 24 hours (`queue.failureRate24h`).
-- Nothing arrived for 30 minutes. Until something does, the other alarms stay as they are.
-
-The time for the queue counts from the first payload in a row that said so, and so does the time for an agent without `idleSince`. When many alarms come at once, a message takes as many as fit, outages of services first, and the rest follows with the next checks.
-
-So send at least every few minutes. `/checks/results.json` has the newest payload as `telemetry`, with times in UTC and `stale` set after 30 minutes, and nothing of it is public. To stop, delete it together with its open alarms. Otherwise you get the message that nothing arrives, and alarms that are still open never end. No message says that the deleted ones are over. An alarm about the [heartbeat](#check-a-cloud-and-a-relay) stays, as it doesn't come from telemetry:
+Send at least every few minutes, because after 30 minutes without a payload what is shown turns grey. `/checks/results.json` has the newest payload as `telemetry`, with times in UTC and `stale` set after 30 minutes, and nothing of it is public. To stop, stop sending and delete what is stored:
 
 ```sh
-npx wrangler d1 execute DB --remote --command "DELETE FROM extras WHERE name = 'telemetry'; DELETE FROM outages WHERE service LIKE 'telemetry/%' AND service <> 'telemetry/heartbeat' AND ended IS NULL"
+npx wrangler d1 execute DB --remote --command "DELETE FROM extras WHERE name = 'telemetry'"
 ```

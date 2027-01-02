@@ -108,52 +108,44 @@ export async function save(db: D1Database, id: string, result: Result, now: numb
 export interface Untold {
   /** Outages whose start or end is not marked as told, the oldest first. */
   news: Outage[];
-  /** The stored telemetry, if any, and the ids of its open alarms. */
-  telemetry: string | undefined;
-  open: string[];
   /** The stored expiry dates, if any, and the ids of its open warnings. */
   expiries: string | undefined;
   openExpiries: string[];
-  /** The stored Relay heartbeat and list of muted alarms, if any. */
-  heartbeat: string | undefined;
+  /** The stored list of muted alarms, if any. */
   mutes: string | undefined;
 }
 
 const isBeforeExtras = (error: unknown) => String(error).includes('no such table: extras');
 
-/** Stand in told_down for rows that only say which telemetry or expiry alarms are open. No real state is below 0. */
-const OPEN = -1;
+/** Stands in told_down for rows that only say which expiry warnings there are. No real state is below 0. */
 const OPEN_EXPIRY = -2;
 
 /**
  * A way that still has to accept one of the news may no longer be set.
  * Free amounts that can't be read are told only after an hour, because that often ends by itself.
  * When that lasted an hour but isn't marked, the end is given too: the start can have been told and not marked.
- * The telemetry, pushed expiries and their open alarms come with the same statement, as D1 limits the statements in a round.
+ * Pushed expiries, their warnings and what is muted come with the same statement, as D1 limits the statements in a round.
  */
 export async function untold(db: D1Database, now: number): Promise<Untold> {
   const news = `SELECT * FROM outages WHERE (told_down = 0 OR (told_down & ?4) > 0 OR (ended IS NOT NULL AND (told_up = 0 OR (told_up & ?4) > 0)))
-    AND NOT (service = ?1 AND told_down = 0 AND COALESCE(ended - started < ?3, started > ?2))`;
-  // Rows without a service hold extras in place of the reason: started = 0 for telemetry, 1 for expiries,
-  // 2 for the heartbeat and 3 for muted alarms. They share one SELECT, as D1 refuses more than five joined by UNION ALL.
-  const extras = `UNION ALL SELECT '', CASE name WHEN 'telemetry' THEN 0 WHEN 'expiries' THEN 1 WHEN 'heartbeat' THEN 2 ELSE 3 END, NULL, body, 0, 0
-      FROM extras WHERE name IN ('telemetry', 'expiries', 'heartbeat', 'mutes')
-    UNION ALL SELECT service, started, ended, reason, ${OPEN}, 0 FROM outages WHERE service LIKE 'telemetry/%' AND ended IS NULL
+    AND NOT (service = ?1 AND told_down = 0 AND COALESCE(ended - started < ?3, started > ?2))
+    AND service NOT LIKE 'telemetry/%'`;
+  // Rows without a service hold extras in place of the reason: started = 1 for expiries and 3 for muted alarms.
+  // They share one SELECT, as D1 refuses more than five joined by UNION ALL.
+  const extras = `UNION ALL SELECT '', CASE name WHEN 'expiries' THEN 1 ELSE 3 END, NULL, body, 0, 0
+      FROM extras WHERE name IN ('expiries', 'mutes')
     UNION ALL SELECT service, started, ended, reason, ${OPEN_EXPIRY}, 0 FROM outages WHERE service LIKE 'expiry/%'`;
   const ask = async (sql: string) =>
     db.prepare(`${sql} ORDER BY started`).bind(UNREAD, now - HOUR, HOUR, MISSING).all<Outage>();
   const { results } = await ask(`${news} ${extras}`).catch((error: unknown) => {
-    // A database from before the table extras has no telemetry or pushed expiries, and its news must still go out.
+    // A database from before the table extras has no pushed expiries, and its news must still go out.
     if (!isBeforeExtras(error)) throw error;
     return ask(news);
   });
   return {
     news: results.filter(({ service, told_down }) => service && told_down >= 0),
-    telemetry: results.find(({ service, started }) => !service && started === 0)?.reason,
-    open: results.filter(({ told_down }) => told_down === OPEN).map(({ service }) => service),
     expiries: results.find(({ service, started }) => !service && started === 1)?.reason,
     openExpiries: results.filter(({ told_down }) => told_down === OPEN_EXPIRY).map(({ service }) => service),
-    heartbeat: results.find(({ service, started }) => !service && started === 2)?.reason,
     mutes: results.find(({ service, started }) => !service && started === 3)?.reason,
   };
 }
@@ -228,17 +220,6 @@ export async function sentRow(db: D1Database, name: Source): Promise<string | un
 
 export async function saveRow(db: D1Database, name: Source, body: string): Promise<void> {
   await db.prepare('INSERT INTO extras (name, body) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET body = excluded.body').bind(name, body).run();
-}
-
-/** Ends the alarms in `over` and starts those in `due`, with two statements for any number of them. */
-export async function writeAlerts(db: D1Database, over: string[], due: Record<string, string>, now: number): Promise<void> {
-  await db.batch([
-    db.prepare('UPDATE outages SET ended = ?2 WHERE service IN (SELECT value FROM json_each(?1)) AND ended IS NULL AND started < ?2')
-      .bind(JSON.stringify(over), now),
-    db.prepare(`INSERT INTO outages (service, started, reason) SELECT key, ?2, value FROM json_each(?1)
-      WHERE NOT EXISTS (SELECT 1 FROM outages WHERE service = key AND (ended IS NULL OR ended > ?2 OR started = ?2))`)
-      .bind(JSON.stringify(due), now),
-  ]);
 }
 
 export async function cleanUp(db: D1Database, now: number): Promise<void> {

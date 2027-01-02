@@ -1,12 +1,10 @@
-// What only the page behind the sign-in has: Cloud health, the Relay heartbeat, alarms about CI, the list of
-// blocked work, and snoozing and muting alarms.
+// What only the page behind the sign-in has: Cloud health, the Relay heartbeat, CI, the list of blocked
+// work, and snoozing and muting alarms.
 import assert from 'node:assert/strict';
 import { timingSafeEqual } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { afterEach, before, beforeEach, test } from 'node:test';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
-import { services } from '../src/config.ts';
+import { expiries, services } from '../src/config.ts';
 import worker, { run, type Env } from '../src/index.ts';
 import { database, troubled } from './d1.ts';
 
@@ -37,6 +35,7 @@ beforeEach(() => {
     ACCESS_TEAM: 'ops', ACCESS_AUD: 'checks', ACCESS_EMAIL: 'me@example.com',
   };
   services.splice(0, services.length, website);
+  expiries.length = 0;
   sent = [];
   cloudUp = true;
   // A Sunday, so no weekly summary goes out.
@@ -95,59 +94,39 @@ test('without its address Cloud health says that it is not set up', async () => 
   assert.match(await page(), /Cloud health.*?Not set up/s);
 });
 
-test('the Relay heartbeat alarms when it stops, and when it is back', async () => {
+test('the page shows when the Relay heartbeat stops and when it is back, without a message', async () => {
   await round();
   assert.match(await page(), /Relay heartbeat.*?No heartbeat yet/s);
   assert.equal(await push('/heartbeat', undefined, 'wrong'), 404);
   assert.equal(await push('/heartbeat'), 204);
   await round();
-  assert.deepEqual(sent, []);
   await round(10);
-  assert.equal(sent.length, 1);
-  assert.match(sent[0]!, /🔴 Relay heartbeat: nothing received since/);
   assert.match(await page(), /Relay heartbeat has stopped/);
   await push('/heartbeat');
   await round();
-  assert.match(sent[1]!, /🟢 Relay heartbeat: arriving again/);
-});
-
-test('telemetry alarms do not end the heartbeat alarm, and the other way round', async () => {
-  await push('/heartbeat');
-  await push('/telemetry', telemetry({ ci: { runnersOnline: 0 } }));
-  await round(12);
-  assert.match(sent[0]!, /Relay heartbeat/);
-  assert.match(sent[0]!, /no self-hosted runner is online/);
-  await round();
-  assert.equal(sent.length, 1);
-});
-
-test('alarms for CI minutes from 80%, no runner online and many failed jobs', async () => {
-  await push('/telemetry', telemetry({
-    ci: { minutesUsed: 79, minutesLimit: 100, runnersOnline: 1 },
-    queue: { ready: 0, inProgress: 1, inReview: 0, blocked: 0, open: 1, failureRate24h: 0.19 },
-  }));
-  await round();
+  assert.doesNotMatch(await page(), /Relay heartbeat has stopped/);
   assert.deepEqual(sent, []);
+});
+
+test('the page shows CI without a runner and with many failed jobs, without a message', async () => {
   await push('/telemetry', telemetry({
     ci: { minutesUsed: 80, minutesLimit: 100, runnersOnline: 0 },
     queue: { ready: 0, inProgress: 1, inReview: 0, blocked: 0, open: 1, failureRate24h: 0.2 },
   }));
   await round();
-  assert.match(sent[0]!, /CI: 80% of the minutes used/);
-  assert.match(sent[0]!, /CI: no self-hosted runner is online/);
-  assert.match(sent[0]!, /CI: 20% of jobs failed in 24 h/);
   const html = await page();
   assert.match(html, /No self-hosted runner is online/);
   assert.match(html, /20% of jobs failed/);
-  // A payload that says nothing about CI ends none of them.
-  await push('/telemetry', telemetry({ ci: undefined, queue: undefined, agents: [] }));
+  assert.deepEqual(sent, []);
+});
+
+test('only what sends messages can be snoozed or muted', async () => {
+  await env.DB.prepare("INSERT INTO outages (service, started, reason) VALUES ('telemetry/health/db', ?, 'Database (db): down.')").bind(now).run();
+  await mute('telemetry/ci/runners', 'mute');
   await round();
-  assert.equal(sent.length, 1);
-  await push('/telemetry', telemetry());
-  await round();
-  assert.match(sent[1]!, /minutes.*under 80%/);
-  assert.match(sent[1]!, /runner is online again/);
-  assert.match(sent[1]!, /failure rate is back under 20%/);
+  const html = await page();
+  assert.match(html, /aria-label="Snooze or mute Website \(website\)"/);
+  assert.doesNotMatch(html, /\(telemetry\//);
 });
 
 test('blocked work is listed with links, only behind the sign-in', async () => {
@@ -200,16 +179,16 @@ test('what starts and ends while muted is never told', async () => {
 });
 
 test('the end of a muted alarm is not told, and a new one is after unmuting', async () => {
-  await push('/telemetry', telemetry({ ci: { runnersOnline: 0 } }));
+  cloudUp = false;
   await round();
   assert.equal(sent.length, 1);
-  await mute('telemetry/ci/runners', 'mute');
-  await push('/telemetry', telemetry());
+  await mute('cloud', 'mute');
+  cloudUp = true;
   await round();
-  await mute('telemetry/ci/runners', 'unmute');
+  await mute('cloud', 'unmute');
   await round();
   assert.equal(sent.length, 1);
-  await push('/telemetry', telemetry({ ci: { runnersOnline: 0 } }));
+  cloudUp = false;
   await round();
   assert.equal(sent.length, 2);
 });
@@ -256,7 +235,8 @@ test('the message about the database says when only something muted is down', as
 test('a muted service is not named when only the second look at the news fails', async () => {
   await mute('cloud', 'mute');
   cloudUp = false;
-  await push('/telemetry', telemetry({ ci: { runnersOnline: 0 } }));
+  // A warning that is due makes the round look at the news a second time.
+  expiries.push({ what: 'Domain', on: '2027-01-12' });
   let looks = 0;
   env.DB = troubled(env.DB, ([first]) => (first!.startsWith('SELECT * FROM outages WHERE (told_down') && ++looks > 1 ? 'fails' : undefined)).db;
   await round();
@@ -376,20 +356,6 @@ test('the weekly summary says nothing about free amounts whose alarm is muted', 
   now += 7 * 86400;
   await round();
   assert.doesNotMatch(sent.at(-1)!, /Free amounts|free amounts/);
-});
-
-test('the command that stops the telemetry leaves the heartbeat alarm open, so it is not told again', async () => {
-  await push('/heartbeat');
-  await push('/telemetry', telemetry({ ci: { runnersOnline: 0 } }));
-  await round(12);
-  assert.equal(sent.length, 1);
-  const guide = readFileSync(join(import.meta.dirname, '../docs/setup.md'), 'utf8');
-  const command = /--command "(DELETE FROM extras WHERE name = 'telemetry';[^"]+)"/.exec(guide)![1]!;
-  for (const statement of command.split(';')) await env.DB.prepare(statement).run();
-  const { results } = await env.DB.prepare('SELECT service FROM outages').all<{ service: string }>();
-  assert.deepEqual(results.map(({ service }) => service), ['telemetry/heartbeat']);
-  await round();
-  assert.equal(sent.length, 1);
 });
 
 test('another service with the id of the Cloud is not shown as the Cloud, and the page says that the address is not checked', async () => {
