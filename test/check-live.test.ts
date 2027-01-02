@@ -47,7 +47,8 @@ async function check(versions: (string | undefined)[], env: Record<string, strin
   const server = createServer((request, response) => {
     if (request.url === '/style.css') return response.end('body {}\n');
     const version = versions[Math.min(tries++, versions.length - 1)];
-    if (version) response.setHeader('x-version', version.slice(0, 8));
+    // Like the Worker: only who names the whole id of the version that answers learns it.
+    if (version && request.headers['x-version'] === version) response.setHeader('x-version', version.slice(0, 8));
     response.end('<title>Example status: All systems operational</title>');
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));

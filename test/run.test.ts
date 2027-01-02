@@ -242,7 +242,7 @@ test('the checks page stays closed without the right sign-in', async () => {
     'another key': await token({ signedWith: stranger }),
   };
   for (const [what, jwt] of Object.entries(wrong)) {
-    for (const path of ['/checks', '/checks/test', '/checks/results.json', '/checks/extra.js']) {
+    for (const path of ['/checks', '/checks/test', '/checks/results.json', '/checks/extra.js', '/checks/style.css']) {
       const response = await visit(path, { jwt, method: path === '/checks/test' ? 'POST' : 'GET', origin: 'https://status.example.com' });
       assert.equal(response.status, 404, `${what} on ${path}`);
       assert.equal(await response.text(), 'Not found');
@@ -812,10 +812,23 @@ test('the numbers you send are only behind the sign-in', async () => {
   }
 });
 
-test('the public page says which version answers, also when it comes from the cache', async () => {
+test('the public routes name no version to somebody who doesn’t know it', async () => {
   const id = '1234abcd-5678-90ef-1234-567890abcdef';
   env.VERSION = { id, tag: '', timestamp: '' };
-  const request = new Request('https://status.example.com/') as Parameters<NonNullable<typeof worker.fetch>>[0];
+  const ctx = { waitUntil: () => undefined } as unknown as ExecutionContext;
+  const get = (path: string, headers: Record<string, string> = {}) =>
+    worker.fetch!(new Request(`https://status.example.com${path}`, { headers }) as Parameters<NonNullable<typeof worker.fetch>>[0], env, ctx);
+  for (const path of ['/', '/feed.xml', '/status.json', '/unknown']) {
+    for (const headers of [{}, { 'x-version': '1234abcd' }, { 'x-version': '0ld0ld00-1111-2222-3333-444444444444' }] as Record<string, string>[]) {
+      assert.equal((await get(path, headers)).headers.get('x-version'), null, path);
+    }
+  }
+});
+
+test('the deploy check learns that its version answers, also when the page comes from the cache', async () => {
+  const id = '1234abcd-5678-90ef-1234-567890abcdef';
+  env.VERSION = { id, tag: '', timestamp: '' };
+  const request = new Request('https://status.example.com/', { headers: { 'x-version': id } }) as Parameters<NonNullable<typeof worker.fetch>>[0];
   const ctx = { waitUntil: () => undefined } as unknown as ExecutionContext;
   const fresh = await worker.fetch!(request, env, ctx);
   assert.equal(fresh.headers.get('x-version'), '1234abcd');
@@ -828,10 +841,23 @@ test('the public page says which version answers, also when it comes from the ca
 });
 
 test('the public page works without the version binding', async () => {
-  const request = new Request('https://status.example.com/') as Parameters<NonNullable<typeof worker.fetch>>[0];
+  const request = new Request('https://status.example.com/', { headers: { 'x-version': 'any' } }) as Parameters<NonNullable<typeof worker.fetch>>[0];
   const response = await worker.fetch!(request, env, { waitUntil: () => undefined } as unknown as ExecutionContext);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('x-version'), null);
+});
+
+test('the style sheet of the checks page is only behind the sign-in', async () => {
+  const closed = await visit('/checks/style.css');
+  assert.deepEqual([closed.status, await closed.text()], [404, 'Not found']);
+  const jwt = await token();
+  const response = await visit('/checks/style.css', { jwt });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'text/css; charset=utf-8');
+  assert.equal(response.headers.get('cache-control'), 'private, no-store');
+  assert.match(await response.text(), /\.kpis/);
+  const page = await (await visit('/checks', { jwt })).text();
+  assert.ok(page.indexOf('href="/style.css"') < page.indexOf('href="/checks/style.css"'));
 });
 
 test('a browser never keeps the public page for longer than a minute', async () => {

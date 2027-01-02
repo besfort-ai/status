@@ -207,6 +207,7 @@ export function checksPage({ history, messages, ways = waysOf({}), all, usage, n
 
   return layout({
     kind: 'checks',
+    style: '/checks/style.css',
     title: `${owner} checks: ${heading}`,
     // public/checks.js keeps an open page up to date. Without scripts the page loads again every minute. That needs
     // the address without #messages, because with it a browser only scrolls there and loads nothing.

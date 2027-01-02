@@ -1,6 +1,7 @@
 import { signedIn, type AccessEnv } from './access.ts';
 import { databaseDown, message } from './alarm.ts';
 import { check } from './check.ts';
+import { checksStyle } from './checks-style.ts';
 import { checksPage } from './checks.ts';
 import { address, expiries, maintenance, services, type Service } from './config.ts';
 import { dueExpiries, expiryWarnings, isGone, mergeExpiries, readExpiries, receiveExpiries, storedExpiries } from './expiry.ts';
@@ -350,6 +351,10 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
     return new Response(null, { status: 303, headers: { location: '/checks', 'cache-control': 'no-store' } });
   }
 
+  if (url.pathname === '/checks/style.css') {
+    return new Response(checksStyle, { headers: { ...PRIVATE, 'content-type': 'text/css; charset=utf-8' } });
+  }
+
   if (url.pathname === '/checks/extra.js') {
     const body = await inTime(extra(env.DB), VISIT);
     return body === undefined
@@ -396,7 +401,7 @@ async function checks(request: Request, env: Env, url: URL): Promise<Response> {
 }
 
 /** The addresses behind the sign-in. */
-const CHECKS = ['/checks', '/checks/test', '/checks/mute', '/checks/results.json', '/checks/extra.js'];
+const CHECKS = ['/checks', '/checks/test', '/checks/mute', '/checks/results.json', '/checks/extra.js', '/checks/style.css'];
 
 /** The public addresses that are made from the database. */
 const PAGES: Record<string, { headers: Record<string, string>; body: (db: D1Database, now: number) => Promise<string> }> = {
@@ -428,8 +433,10 @@ async function answer(request: Request, env: Env, ctx: ExecutionContext): Promis
     response = new Response(await inTime(body, VISIT), { headers });
   }
   // The cache can hand back a longer cache-control, and then a browser would keep the page for hours.
-  // The version is that of the Worker that answers, not of the one that made a page kept in the cache.
-  const version = env.VERSION && { 'x-version': env.VERSION.id.slice(0, 8) };
+  // Only the check after a deploy hears which version answers: it sends the whole id, which nobody else knows.
+  // That is the Worker that answers, not the one that made a page kept in the cache.
+  const id = env.VERSION?.id;
+  const version: Record<string, string> = id && request.headers.get('x-version') === id ? { 'x-version': id.slice(0, 8) } : {};
   return new Response(response.body, { headers: { ...headers, ...version } });
 }
 

@@ -6,7 +6,7 @@ import { beforeEach, test } from 'node:test';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { links } from '../src/config.ts';
 import worker, { type Env } from '../src/index.ts';
-import { escape } from '../src/layout.ts';
+import { bars, escape } from '../src/layout.ts';
 import { database } from './d1.ts';
 
 // Part of the Workers runtime, but not of Node.
@@ -85,4 +85,26 @@ test('the bottom of the page leads to the feed, the data and your links', async 
   for (const [text, url] of [['RSS / Atom', '/feed.xml'], ['JSON', '/status.json'], ...Object.entries(links)]) {
     assert.ok(footer.includes(`<a href="${escape(url!)}">${escape(text!)}</a>`), text);
   }
+});
+
+test('the public style sheet has nothing of the checks page', () => {
+  const style = readFileSync(join(import.meta.dirname, '../public/style.css'), 'utf8');
+  for (const selector of ['.checks', '.kpi', '.tabs', '.badge', '.attention', '.mute ', '.meter', '.amounts', '.messages', 'table', '.old']) {
+    assert.ok(!style.includes(selector), selector);
+  }
+});
+
+test('the bars are drawn without stretching, so their corners stay round', async () => {
+  const svg = bars([], 0);
+  assert.ok(!svg.includes('viewBox') && !svg.includes('preserveAspectRatio'));
+  const rects = [...svg.matchAll(/<rect class="none" x="([\d.]+)%" width="([\d.]+)%" height="100%" rx="1.5">/g)];
+  assert.equal(rects.length, 90);
+  assert.equal(Number(rects[0]![1]), 0);
+  const [, x, width] = rects[89]!;
+  assert.ok(Math.abs(Number(x) + Number(width) - 100) < 0.25);
+});
+
+test('the footer names the current year', async (context) => {
+  context.mock.timers.enable({ apis: ['Date'], now: Date.parse('2031-05-01T00:00:00Z') });
+  assert.match(await (await visit('/')).text(), /© 2031 Besfort ·/);
 });
